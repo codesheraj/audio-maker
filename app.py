@@ -5,6 +5,7 @@ import time
 import uuid
 import wave
 import base64
+import subprocess
 import urllib.request
 import urllib.error
 from io import BytesIO
@@ -24,7 +25,15 @@ try:
 except ImportError:
     HAS_PYMUPDF = False
 
-app = FastAPI(title="Bangla & English Smart Audio Studio")
+try:
+    import imageio_ffmpeg
+    FFMPEG_EXE = imageio_ffmpeg.get_ffmpeg_exe()
+    HAS_FFMPEG = True
+except Exception:
+    FFMPEG_EXE = None
+    HAS_FFMPEG = False
+
+app = FastAPI(title="Bangla & English Smart Audio & Video Studio")
 
 BASE_DIR = Path(__file__).resolve().parent
 AUDIO_DIR = BASE_DIR / "generated_audio"
@@ -195,6 +204,23 @@ class PreviewRequest(BaseModel):
     style_prompt: Optional[str] = ""
 
 
+class SummarySlideRequest(BaseModel):
+    title: str
+    content: str
+    gemini_api_key: str
+
+
+class SlideImageItem(BaseModel):
+    image_base64: str
+    duration: float
+
+
+class MakeVideoRequest(BaseModel):
+    job_id: str
+    audio_filename: str
+    slides: List[SlideImageItem]
+
+
 # ----------------------------
 # Text Cleaning & Structuring
 # ----------------------------
@@ -325,17 +351,17 @@ def split_into_chapters_offline(formatted_text: str) -> List[dict]:
     return chapters
 
 
-def parse_chapters_from_ai_text(ai_text: str, default_title: str) -> List[dict]:
-    pattern = re.compile(r"===\s*CHAPTER\s*:\s*(.+?)\s*===", re.IGNORECASE)
+def parse_markers_from_ai_text(ai_text: str, marker: str, default_title: str) -> List[dict]:
+    pattern = re.compile(rf"===\s*{marker}\s*:\s*(.+?)\s*===", re.IGNORECASE)
     matches = list(pattern.finditer(ai_text))
     if not matches:
         cleaned = ai_text.strip()
         return [{"title": default_title, "content": cleaned}] if cleaned else []
 
-    chapters = []
+    items = []
     pre = ai_text[:matches[0].start()].strip()
     if pre:
-        chapters.append({"title": default_title, "content": pre})
+        items.append({"title": default_title, "content": pre})
 
     for i, m in enumerate(matches):
         title = m.group(1).strip() or default_title
@@ -343,8 +369,8 @@ def parse_chapters_from_ai_text(ai_text: str, default_title: str) -> List[dict]:
         end = matches[i + 1].start() if i + 1 < len(matches) else len(ai_text)
         body = ai_text[start:end].strip()
         if body:
-            chapters.append({"title": title, "content": body})
-    return chapters
+            items.append({"title": title, "content": body})
+    return items
 
 
 def prepare_chunk_with_gemini(raw_chunk: str, api_key: str, chunk_index: int) -> List[dict]:
@@ -365,10 +391,7 @@ TEXT:
 """
     payload = {
         "contents": [{"parts": [{"text": prompt}]}],
-        "generationConfig": {
-            "temperature": 0.2,
-            "maxOutputTokens": 8192
-        }
+        "generationConfig": {"temperature": 0.2, "maxOutputTokens": 8192}
     }
 
     last_err = None
@@ -384,7 +407,7 @@ TEXT:
                 result = json.loads(resp.read().decode("utf-8"))
             ai_text = result["candidates"][0]["content"]["parts"][0]["text"]
             default_title = f"অংশ {chunk_index}" if is_mostly_bengali(raw_chunk) else f"Section {chunk_index}"
-            chapters = parse_chapters_from_ai_text(ai_text, default_title)
+            chapters = parse_markers_from_ai_text(ai_text, "CHAPTER", default_title)
             if chapters:
                 return chapters
             raise ValueError("Empty formatted output from Gemini.")
@@ -608,7 +631,7 @@ async def home():
 
 @app.get("/api/voices")
 async def get_voices():
-    return {"presets": VOICE_PRESETS}
+    return {"presets": VOICE_PRESETS, "has_ffmpeg": HAS_FFMPEG}
 
 
 @app.post("/api/extract")
@@ -693,7 +716,7 @@ async def extract_pdf_with_gemini_ocr(
 
     filename = (file.filename or "").lower()
     if not filename.endswith(".pdf"):
-        raise HTTPException(status_code=400, detail="AI OCR শুধুমাত্র PDF ফাইলের জন্য।")
+        raise HTTPException(status_code=400, detail="AI OCR শুধাত্র PDF ফাইলের জন্য।")
 
     raw_bytes = await file.read()
     try:
@@ -792,6 +815,47 @@ async def prepare_text(req: PrepareRequest):
     return await prepare_text_chunk(req)
 
 
+@app.post("/api/make_summary_slides")
+async def make_summary_slides(req: SummarySlideRequest):
+    if not req.gemini_api_key or not req.gemini_api_key.strip():
+        raise HTTPException(status_code=400, detail="AI বুলেট-পয়েন্ট স্লাইডের জন্য Gemini API Key দিন।")
+
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={req.gemini_api_key.strip()}"
+    prompt = f"""Create 3 to 6 clean, engaging presentation slides in the same language (Bengali or English) summarizing the following chapter.
+For each slide, use this exact format:
+===SLIDE: Short Slide Title===
+• Key point 1 (concise)
+• Key point 2 (concise)
+• Key point 3 (concise)
+
+Do NOT output markdown code blocks or JSON.
+
+CHAPTER TITLE: {req.title}
+CONTENT:
+{req.content[:12000]}
+"""
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {"temperature": 0.3, "maxOutputTokens": 4096}
+    }
+    try:
+        req_http = urllib.request.Request(
+            endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(req_http, timeout=60) as resp:
+            result = json.loads(resp.read().decode("utf-8"))
+        ai_text = result["candidates"][0]["content"]["parts"][0]["text"]
+        slides = parse_markers_from_ai_text(ai_text, "SLIDE", req.title)
+        if not slides:
+            raise ValueError("স্লাইড তৈরি হয়নি।")
+        return {"slides": slides}
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"স্লাইড তৈরিতে সমস্যা: {str(e)}")
+
+
 @app.post("/api/preview")
 async def preview_voice(req: PreviewRequest):
     preset = PRESET_MAP.get(req.preset_id)
@@ -883,6 +947,7 @@ async def synthesize_audiobook(req: SynthesizeRequest):
             chapter_outputs.append({
                 "index": idx,
                 "title": title,
+                "filename": ch_filename,
                 "play_url": f"/api/audio/{job_id}/{ch_filename}",
                 "download_url": f"/api/audio/{job_id}/{ch_filename}?download=1",
                 "download_name": f"{idx:02d}_{safe_title}.{ext}"
@@ -905,11 +970,87 @@ async def synthesize_audiobook(req: SynthesizeRequest):
         "job_id": job_id,
         "audio_ext": ext.upper(),
         "preset_name": preset["name"],
+        "full_filename": full_filename,
         "full_play_url": f"/api/audio/{job_id}/{full_filename}",
         "full_download_url": f"/api/audio/{job_id}/{full_filename}?download=1",
         "full_download_name": full_filename,
         "script_download_url": f"/api/audio/{job_id}/{script_filename}?download=1",
         "chapters": chapter_outputs
+    }
+
+
+@app.post("/api/make_video")
+async def make_video_from_slides(req: MakeVideoRequest):
+    if not HAS_FFMPEG or not FFMPEG_EXE:
+        raise HTTPException(status_code=501, detail="FFMPEG_NOT_INSTALLED")
+
+    if not re.fullmatch(r"[A-Za-z0-9_-]+", req.job_id) or not re.fullmatch(r"[A-Za-z0-9_.-]+", req.audio_filename):
+        raise HTTPException(status_code=400, detail="Invalid audio path")
+
+    job_dir = AUDIO_DIR / req.job_id
+    audio_path = job_dir / req.audio_filename
+    if not audio_path.exists():
+        raise HTTPException(status_code=404, detail="অডিও ফাইল পাওয়া যায়নি।")
+
+    if not req.slides:
+        raise HTTPException(status_code=400, detail="কোনো স্লাইড পাওয়া যায়নি।")
+
+    vid_id = uuid.uuid4().hex[:8]
+    work_dir = job_dir / f"vid_{vid_id}"
+    work_dir.mkdir(parents=True, exist_ok=True)
+
+    concat_lines = []
+    last_slide_name = None
+
+    try:
+        for idx, s in enumerate(req.slides, start=1):
+            b64 = s.image_base64.split(",", 1)[-1]
+            img_bytes = base64.b64decode(b64)
+            slide_name = f"slide_{idx:03d}.png"
+            (work_dir / slide_name).write_bytes(img_bytes)
+
+            dur = max(1.5, float(s.duration))
+            # Add extra buffer on final slide so -shortest cuts exactly at audio end
+            if idx == len(req.slides):
+                dur += 15.0
+
+            concat_lines.append(f"file '{slide_name}'")
+            concat_lines.append(f"duration {dur:.2f}")
+            last_slide_name = slide_name
+
+        if last_slide_name:
+            concat_lines.append(f"file '{last_slide_name}'")
+
+        (work_dir / "concat.txt").write_text("\n".join(concat_lines), encoding="utf-8")
+
+        out_filename = f"video_{Path(req.audio_filename).stem}_{vid_id}.mp4"
+        out_path = job_dir / out_filename
+
+        cmd = [
+            FFMPEG_EXE, "-y",
+            "-f", "concat", "-safe", "0", "-i", "concat.txt",
+            "-i", str(audio_path.resolve()),
+            "-vf", "fps=2,scale=1280:720:force_original_aspect_ratio=decrease,pad=1280:720:(ow-iw)/2:(oh-ih)/2,format=yuv420p",
+            "-c:v", "libx264", "-preset", "ultrafast", "-tune", "stillimage",
+            "-c:a", "aac", "-b:a", "128k",
+            "-movflags", "+faststart",
+            "-shortest",
+            str(out_path.resolve())
+        ]
+
+        proc = subprocess.run(cmd, cwd=str(work_dir), capture_output=True, text=True, timeout=240)
+        if proc.returncode != 0 or not out_path.exists():
+            raise RuntimeError(proc.stderr[-500:] if proc.stderr else "FFmpeg encoding failed")
+
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"ভিডিও তৈরিতে সমস্যা হয়েছে: {str(e)}")
+
+    return {
+        "play_url": f"/api/audio/{req.job_id}/{out_filename}",
+        "download_url": f"/api/audio/{req.job_id}/{out_filename}?download=1",
+        "download_name": out_filename
     }
 
 
@@ -926,6 +1067,8 @@ async def serve_audio(job_id: str, filename: str, download: int = 0):
         media_type = "text/plain; charset=utf-8"
     elif filename.endswith(".wav"):
         media_type = "audio/wav"
+    elif filename.endswith(".mp4"):
+        media_type = "video/mp4"
     else:
         media_type = "audio/mpeg"
 
@@ -942,7 +1085,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>স্মার্ট অডিওবুক ও ভয়েস স্টুডিও</title>
+  <title>স্মার্ট অডিওবুক, স্লাইড ও ভিডিও স্টুডিও</title>
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
   <style>
@@ -1038,6 +1181,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .btn:disabled { opacity: 0.5; cursor: not-allowed; transform: none; }
     .btn-secondary { background: var(--card-2); color: var(--text); border: 1px solid var(--border); }
     .btn-success { background: var(--success); color: #052e16; }
+    .btn-video { background: linear-gradient(135deg, #f43f5e, #f59e0b); color: #fff; }
     .btn-sm { padding: 7px 14px; font-size: 0.9rem; }
     .btn-danger {
       background: rgba(239, 68, 68, 0.18);
@@ -1061,7 +1205,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       margin-bottom: 12px;
     }
     .chapter-header { display: flex; justify-content: space-between; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
-    .chapter-audio-box { margin-top: 10px; padding: 10px; border-radius: 10px; background: rgba(30, 41, 59, 0.7); border: 1px solid var(--border); }
+    .chapter-audio-box { margin-top: 10px; padding: 12px; border-radius: 10px; background: rgba(30, 41, 59, 0.7); border: 1px solid var(--border); }
     .preset-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(255px, 1fr));
@@ -1107,15 +1251,36 @@ HTML_PAGE = r"""<!DOCTYPE html>
     .status-warn { display: block; background: rgba(245, 158, 11, 0.15); border: 1px solid rgba(245, 158, 11, 0.4); color: #fde68a; }
     .status-err { display: block; background: rgba(239, 68, 68, 0.18); border: 1px solid rgba(239, 68, 68, 0.4); color: #fecaca; }
     .audio-result-card { background: rgba(15, 23, 42, 0.65); border: 1px solid var(--border); border-radius: 12px; padding: 14px; margin-bottom: 12px; }
-    audio { width: 100%; margin-top: 8px; }
+    audio, video { width: 100%; margin-top: 8px; border-radius: 10px; }
+    .slide-canvas-wrap {
+      position: relative;
+      background: #020617;
+      border-radius: 14px;
+      overflow: hidden;
+      border: 1px solid var(--border);
+      margin-top: 12px;
+    }
+    #slideCanvas {
+      width: 100%;
+      height: auto;
+      display: block;
+    }
+    .slide-controls {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+      margin-top: 12px;
+    }
     .hidden { display: none; }
   </style>
 </head>
 <body>
   <div class="container">
     <header>
-      <h1>স্মার্ট অডিওবুক ও ভয়েস স্টুডিও</h1>
-      <p>PDF, Word বা টেক্সট থেকে নিখুঁত বিরামচিহ্ন, অধ্যায় ও Gemini AI (Cruz, Jett, Riko, Charon) + Free ভয়েসে অডিও তৈরি করুন</p>
+      <h1>স্মার্ট অডিওবুক, স্লাইড ও ভিডিও স্টুডিও</h1>
+      <p>PDF, Word বা টেক্সট থেকে নিখুঁত বিরামচিহ্ন, অধ্যায়, স্লাইড-শো এবং HD MP4 ভিডিও তৈরি করুন</p>
     </header>
 
     <!-- STEP 1 -->
@@ -1127,7 +1292,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <span style="color: var(--muted); font-size: 0.9rem;" id="fileStatus">অথবা নিচের বক্সে সরাসরি আপনার লেখা পেস্ট করুন</span>
       </div>
 
-      <!-- Optional Page Range / AI OCR for Scanned or Broken Bengali PDFs -->
       <div id="pdfToolsBox" class="ai-box hidden" style="margin-bottom: 12px;">
         <div style="font-weight:700; margin-bottom:6px;">📄 বড় বা ভাঙা বাংলা PDF? নির্দিষ্ট পেজ থেকে AI OCR দিয়ে একদম শুদ্ধ টেক্সট তুলুন:</div>
         <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
@@ -1166,8 +1330,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
     <!-- STEP 2 -->
     <section class="step-card hidden" id="step2Card">
-      <h2 class="step-title"><span class="badge">২</span> সাজানো লেখা ও অধ্যায়সমূহ (প্রয়োজনে আলাদাভাবে অডিও বানান বা এডিট করুন)</h2>
-      <p style="color:var(--muted); margin-top:-6px; font-size:0.92rem;">বড় বইয়ের ক্ষেত্রে নিচের ৩ নম্বর ধাপে ভয়েস বাছাই করে প্রতিটি অধ্যায়ের পাশে থাকা <strong>"🎙️ এই অধ্যায়টি অডিও করুন"</strong> বাটন দিয়ে একে একে অডিও বানানো সবচেয়ে নিরাপদ।</p>
+      <h2 class="step-title"><span class="badge">২</span> সাজানো লেখা ও অধ্যায়সমূহ (প্রয়োজনে আলাদাভাবে অডিও বা স্লাইড বানান)</h2>
+      <p style="color:var(--muted); margin-top:-6px; font-size:0.92rem;">নিচের ৩ নম্বর ধাপে ভয়েস বাছাই করে প্রতিটি অধ্যায়ের পাশে থাকা <strong>"🎙️ এই অধ্যায়টি অডিও করুন"</strong> বাটন দিয়ে একে একে অডিও ও স্লাইড/ভিডিও বানান।</p>
       <div id="chaptersContainer"></div>
       <div class="row">
         <button class="btn btn-secondary" onclick="addEmptyChapter()">+ নতুন অধ্যায় যোগ করুন</button>
@@ -1179,7 +1343,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <h2 class="step-title"><span class="badge">৩</span> অডিও ভয়েস মডেল নির্বাচন করুন</h2>
       <div class="preset-grid" id="presetGrid"></div>
 
-      <!-- Gemini TTS Options -->
       <div id="geminiOptionsBox" class="sliders">
         <div>
           <label style="font-weight:600;">Gemini API Key (<a href="https://aistudio.google.com/apikey" target="_blank" style="color:var(--accent);">ফ্রি Key নিন</a>)</label>
@@ -1198,7 +1361,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
         </div>
       </div>
 
-      <!-- Edge TTS Sliders -->
       <div id="edgeSlidersBox" class="sliders hidden">
         <div>
           <label>কথার গতি (Speed): <strong id="rateVal">0%</strong></label>
@@ -1232,6 +1394,45 @@ HTML_PAGE = r"""<!DOCTYPE html>
       <h2 class="step-title"><span class="badge">৪</span> অডিও শুনুন ও ডাউনলোড করুন</h2>
       <div id="audioResults"></div>
     </section>
+
+    <!-- STEP 5: SLIDE & VIDEO STUDIO -->
+    <section class="step-card hidden" id="step5Card">
+      <h2 class="step-title"><span class="badge">৫</span> স্লাইড ও HD ভিডিও স্টুডিও <span id="studioTargetName" style="font-size:0.95rem; color:var(--accent); font-weight:500;"></span></h2>
+
+      <div class="sliders" style="margin-bottom:12px;">
+        <div>
+          <label style="font-weight:600;">স্লাইড থিম (রঙ ও ডিজাইন)</label>
+          <select id="slideThemeSelect" onchange="drawCurrentSlide()" style="margin-top:6px;">
+            <option value="history_gold">ইতিহাস ও ডকুমেন্টারি (Royal Dark Gold)</option>
+            <option value="philosophy_indigo">দর্শন ও মননশীল (Midnight Indigo)</option>
+            <option value="textbook_light">পাঠ্যবই ও একাডেমিক (Clean Light)</option>
+          </select>
+        </div>
+        <div style="display:flex; flex-direction:column; justify-content:flex-end; gap:8px;">
+          <button class="btn btn-secondary btn-sm" id="aiBulletBtn" onclick="convertToAiBulletSlides()">✨ AI দিয়ে বুলেট-পয়েন্ট স্লাইড বানান</button>
+        </div>
+      </div>
+
+      <div class="slide-canvas-wrap">
+        <canvas id="slideCanvas" width="1280" height="720"></canvas>
+      </div>
+
+      <div class="slide-controls">
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button class="btn btn-secondary btn-sm" onclick="prevSlide()">◀ আগের স্লাইড</button>
+          <strong id="slideCounter" style="min-width:95px; text-align:center;">স্লাইড ১ / ১</strong>
+          <button class="btn btn-secondary btn-sm" onclick="nextSlide()">পরের স্লাইড ▶</button>
+        </div>
+        <div style="display:flex; gap:8px; flex-wrap:wrap;">
+          <button class="btn btn-secondary btn-sm" onclick="toggleSlideShowPlay()">▶️ অডিওসহ স্লাইড-শো চালান</button>
+          <button class="btn btn-video btn-sm" id="makeVideoBtn" onclick="exportMp4Video()">🎬 HD MP4 ভিডিও তৈরি ও ডাউনলোড</button>
+        </div>
+      </div>
+
+      <audio id="studioAudio" controls class="hidden" style="margin-top:12px;"></audio>
+      <div id="step5Status" class="status-msg"></div>
+      <div id="videoResultBox" class="hidden" style="margin-top:14px;"></div>
+    </section>
   </div>
 
   <script>
@@ -1240,6 +1441,16 @@ HTML_PAGE = r"""<!DOCTYPE html>
     let chapters = [];
     let uploadedFileObj = null;
     let stopPrepare = false;
+
+    // Slide & Video Studio state
+    let studioSlides = [];
+    let currentSlideIdx = 0;
+    let studioJobId = "";
+    let studioAudioFilename = "";
+    let studioAudioUrl = "";
+    let studioRawTitle = "";
+    let studioRawContent = "";
+    let slideTimings = [];
 
     window.addEventListener("DOMContentLoaded", async () => {
       const savedKey = localStorage.getItem("gemini_api_key") || "";
@@ -1253,6 +1464,22 @@ HTML_PAGE = r"""<!DOCTYPE html>
       presets = data.presets || [];
       renderPresets();
       updateEngineUI();
+
+      // Auto-sync slide while playing in Slide Studio
+      const sAudio = document.getElementById("studioAudio");
+      sAudio.addEventListener("timeupdate", () => {
+        if (!slideTimings.length || sAudio.paused) return;
+        const t = sAudio.currentTime;
+        for (let i = 0; i < slideTimings.length; i++) {
+          if (t >= slideTimings[i].start && t < slideTimings[i].end) {
+            if (currentSlideIdx !== i) {
+              currentSlideIdx = i;
+              drawCurrentSlide();
+            }
+            break;
+          }
+        }
+      });
     });
 
     function syncApiKey(val) {
@@ -1421,7 +1648,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
         return;
       }
 
-      // Chunk-by-chunk AI Processing (Never times out or hits JSON truncation!)
       const chunks = splitRawTextForChunks(text, 4200);
       chapters = [];
       let warnings = [];
@@ -1526,13 +1752,35 @@ HTML_PAGE = r"""<!DOCTYPE html>
         if (ch.audio) {
           const audioBox = document.createElement("div");
           audioBox.className = "chapter-audio-box";
-          audioBox.innerHTML = `
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
-              <strong>✅ অডিও প্রস্তুত (${escapeHtml(ch.audio.ext)})</strong>
-              <a class="btn btn-success btn-sm" href="${ch.audio.download_url}" download="${escapeHtml(ch.audio.download_name)}">⬇️ ডাউনলোড</a>
-            </div>
-            <audio controls src="${ch.audio.play_url}"></audio>
-          `;
+
+          const topBar = document.createElement("div");
+          topBar.style.cssText = "display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;";
+          topBar.innerHTML = `<strong>✅ অডিও প্রস্তুত (${escapeHtml(ch.audio.ext)})</strong>`;
+
+          const actionWrap = document.createElement("div");
+          actionWrap.style.cssText = "display:flex; gap:8px; flex-wrap:wrap;";
+
+          const slideBtn = document.createElement("button");
+          slideBtn.className = "btn btn-video btn-sm";
+          slideBtn.innerText = "🎞️ স্লাইড ও ভিডিও বানান";
+          slideBtn.onclick = () => openSlideStudioForChapter(idx);
+
+          const dlLink = document.createElement("a");
+          dlLink.className = "btn btn-success btn-sm";
+          dlLink.href = ch.audio.download_url;
+          dlLink.download = ch.audio.download_name;
+          dlLink.innerText = "⬇️ ডাউনলোড";
+
+          actionWrap.appendChild(slideBtn);
+          actionWrap.appendChild(dlLink);
+          topBar.appendChild(actionWrap);
+
+          const audioEl = document.createElement("audio");
+          audioEl.controls = true;
+          audioEl.src = ch.audio.play_url;
+
+          audioBox.appendChild(topBar);
+          audioBox.appendChild(audioEl);
           card.appendChild(audioBox);
         }
 
@@ -1579,6 +1827,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
 
         const outCh = data.chapters[0];
         chapters[idx].audio = {
+          job_id: data.job_id,
+          filename: outCh.filename,
           ext: data.audio_ext,
           play_url: outCh.play_url,
           download_url: outCh.download_url,
@@ -1704,7 +1954,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || "অডিও তৈরি করতে সমস্যা হয়েছে");
 
-        renderResults(data);
+        renderResults(data, valid);
         setStatus("step3Status", "✅ সব অধ্যায়ের অডিও সফলভাবে তৈরি হয়েছে!", "info");
         document.getElementById("step4Card").classList.remove("hidden");
         document.getElementById("step4Card").scrollIntoView({ behavior: "smooth" });
@@ -1721,39 +1971,470 @@ HTML_PAGE = r"""<!DOCTYPE html>
       }[m]));
     }
 
-    function renderResults(data) {
+    function renderResults(data, validChapters) {
       const container = document.getElementById("audioResults");
+      container.innerHTML = "";
       const ext = data.audio_ext || "MP3";
-      let html = `
-        <div class="audio-result-card" style="border-color: var(--accent);">
-          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-            <div>
-              <strong style="font-size:1.1rem;">🎧 সম্পূর্ণ অডিওবুক (সব অধ্যায় একসাথে)</strong><br>
-              <span style="color:var(--muted); font-size:0.9rem;">ভয়েস মডেল: ${escapeHtml(data.preset_name)} (${ext})</span>
-            </div>
-            <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <a class="btn btn-success" href="${data.full_download_url}" download="${escapeHtml(data.full_download_name)}">⬇️ সম্পূর্ণ ${ext} ডাউনলোড</a>
-              <a class="btn btn-secondary" href="${data.script_download_url}" download="formatted_script.txt">📄 সাজানো টেক্সট (.txt)</a>
-            </div>
+
+      const fullCard = document.createElement("div");
+      fullCard.className = "audio-result-card";
+      fullCard.style.borderColor = "var(--accent)";
+      fullCard.innerHTML = `
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+          <div>
+            <strong style="font-size:1.1rem;">🎧 সম্পূর্ণ অডিওবুক (সব অধ্যায় একসাথে)</strong><br>
+            <span style="color:var(--muted); font-size:0.9rem;">ভয়েস মডেল: ${escapeHtml(data.preset_name)} (${ext})</span>
           </div>
-          <audio controls src="${data.full_play_url}"></audio>
+          <div style="display:flex; gap:8px; flex-wrap:wrap;" id="fullActionBtns">
+            <a class="btn btn-success btn-sm" href="${data.full_download_url}" download="${escapeHtml(data.full_download_name)}">⬇️ সম্পূর্ণ ${ext} ডাউনলোড</a>
+            <a class="btn btn-secondary btn-sm" href="${data.script_download_url}" download="formatted_script.txt">📄 সাজানো টেক্সট (.txt)</a>
+          </div>
         </div>
-        <h3 style="margin: 16px 0 10px;">অধ্যায় অনুযায়ী আলাদা অডিও:</h3>
+        <audio controls src="${data.full_play_url}"></audio>
       `;
 
-      data.chapters.forEach(ch => {
-        html += `
-          <div class="audio-result-card">
-            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
-              <strong>অধ্যায় ${ch.index}: ${escapeHtml(ch.title)}</strong>
-              <a class="btn btn-secondary" style="padding:7px 14px; font-size:0.9rem;" href="${ch.download_url}" download="${escapeHtml(ch.download_name)}">⬇️ ডাউনলোড ${ext}</a>
+      const fullSlideBtn = document.createElement("button");
+      fullSlideBtn.className = "btn btn-video btn-sm";
+      fullSlideBtn.innerText = "🎞️ সম্পূর্ণ বইয়ের স্লাইড ও ভিডিও বানান";
+      fullSlideBtn.onclick = () => openSlideStudioCustom(
+        "সম্পূর্ণ অডিওবুক",
+        validChapters,
+        data.job_id,
+        data.full_filename,
+        data.full_play_url
+      );
+      fullCard.querySelector("#fullActionBtns").prepend(fullSlideBtn);
+      container.appendChild(fullCard);
+
+      const h3 = document.createElement("h3");
+      h3.style.margin = "16px 0 10px";
+      h3.innerText = "অধ্যায় অনুযায়ী আলাদা অডিও:";
+      container.appendChild(h3);
+
+      data.chapters.forEach((ch, idx) => {
+        const card = document.createElement("div");
+        card.className = "audio-result-card";
+        card.innerHTML = `
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <strong>অধ্যায় ${ch.index}: ${escapeHtml(ch.title)}</strong>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;" class="ch-acts">
+              <a class="btn btn-secondary btn-sm" href="${ch.download_url}" download="${escapeHtml(ch.download_name)}">⬇️ ডাউনলোড ${ext}</a>
             </div>
-            <audio controls src="${ch.play_url}"></audio>
           </div>
+          <audio controls src="${ch.play_url}"></audio>
         `;
+        const sBtn = document.createElement("button");
+        sBtn.className = "btn btn-video btn-sm";
+        sBtn.innerText = "🎞️ স্লাইড ও ভিডিও";
+        sBtn.onclick = () => openSlideStudioCustom(
+          ch.title,
+          [validChapters[idx]],
+          data.job_id,
+          ch.filename,
+          ch.play_url
+        );
+        card.querySelector(".ch-acts").prepend(sBtn);
+        container.appendChild(card);
+      });
+    }
+
+    // ----------------------------
+    // Slide & HD Video Studio Logic
+    // ----------------------------
+    function buildReadingSlides(chapterList) {
+      const slides = [];
+      chapterList.forEach((ch, cIdx) => {
+        const title = (ch.title || `অধ্যায় ${cIdx + 1}`).trim();
+        slides.push({
+          isTitleSlide: true,
+          heading: title,
+          body: chapterList.length > 1 ? `অধ্যায় ${cIdx + 1}` : "অডিওবুক ও স্লাইড প্রেজেন্টেশন"
+        });
+
+        const text = (ch.content || "").trim();
+        const sentences = text.split(/(?<=[।\.?!\n])\s+/);
+        let curr = "";
+        for (const s of sentences) {
+          const cleanS = s.trim();
+          if (!cleanS) continue;
+          if ((curr.length + cleanS.length + 1) <= 340) {
+            curr = curr ? (curr + " " + cleanS) : cleanS;
+          } else {
+            if (curr) slides.push({ isTitleSlide: false, heading: title, body: curr });
+            if (cleanS.length > 340) {
+              for (let i = 0; i < cleanS.length; i += 320) {
+                slides.push({ isTitleSlide: false, heading: title, body: cleanS.slice(i, i + 320) });
+              }
+              curr = "";
+            } else {
+              curr = cleanS;
+            }
+          }
+        }
+        if (curr) slides.push({ isTitleSlide: false, heading: title, body: curr });
+      });
+      return slides;
+    }
+
+    async function openSlideStudioForChapter(idx) {
+      const ch = chapters[idx];
+      if (!ch || !ch.audio) return;
+      await openSlideStudioCustom(
+        ch.title,
+        [{ title: ch.title, content: ch.content }],
+        ch.audio.job_id,
+        ch.audio.filename,
+        ch.audio.play_url
+      );
+    }
+
+    async function openSlideStudioCustom(label, chapterList, jobId, audioFilename, playUrl) {
+      await document.fonts.ready;
+      studioJobId = jobId;
+      studioAudioFilename = audioFilename;
+      studioAudioUrl = playUrl;
+      studioRawTitle = label;
+      studioRawContent = chapterList.map(c => c.content).join("\n\n");
+
+      studioSlides = buildReadingSlides(chapterList);
+      currentSlideIdx = 0;
+
+      document.getElementById("studioTargetName").innerText = `— ${label}`;
+      document.getElementById("step5Card").classList.remove("hidden");
+      document.getElementById("videoResultBox").classList.add("hidden");
+      clearStatus("step5Status");
+
+      const sAudio = document.getElementById("studioAudio");
+      sAudio.src = playUrl;
+      sAudio.classList.remove("hidden");
+      sAudio.onloadedmetadata = () => computeSlideTimings(sAudio.duration);
+
+      drawCurrentSlide();
+      document.getElementById("step5Card").scrollIntoView({ behavior: "smooth" });
+    }
+
+    function computeSlideTimings(totalDur) {
+      if (!totalDur || !isFinite(totalDur) || !studioSlides.length) return [];
+      const weights = studioSlides.map(s => s.isTitleSlide ? 25 : Math.max(40, s.body.length));
+      const totalWeight = weights.reduce((a, b) => a + b, 0);
+      let cursor = 0;
+      slideTimings = weights.map((w, idx) => {
+        const dur = (w / totalWeight) * totalDur;
+        const item = { start: cursor, end: cursor + dur, duration: dur };
+        cursor += dur;
+        return item;
+      });
+      if (slideTimings.length) slideTimings[slideTimings.length - 1].end = totalDur + 1;
+      return slideTimings;
+    }
+
+    function wrapCanvasLines(ctx, text, maxWidth) {
+      const paragraphs = text.split(/\n+/);
+      const lines = [];
+      for (const para of paragraphs) {
+        const words = para.trim().split(/\s+/);
+        let line = "";
+        for (const w of words) {
+          const test = line ? (line + " " + w) : w;
+          if (ctx.measureText(test).width > maxWidth && line) {
+            lines.push(line);
+            line = w;
+          } else {
+            line = test;
+          }
+        }
+        if (line) lines.push(line);
+        lines.push("");
+      }
+      while (lines.length && lines[lines.length - 1] === "") lines.pop();
+      return lines;
+    }
+
+    function renderSlideToCanvas(canvas, slide, index, total, themeId) {
+      const ctx = canvas.getContext("2d");
+      const W = 1280, H = 720;
+      canvas.width = W;
+      canvas.height = H;
+
+      const themes = {
+        history_gold: { bg1: "#0f172a", bg2: "#1e1b2e", accent: "#f59e0b", title: "#fef3c7", text: "#f8fafc", muted: "#94a3b8", card: "rgba(255,255,255,0.04)" },
+        philosophy_indigo: { bg1: "#090d1f", bg2: "#1e1b4b", accent: "#38bdf8", title: "#e0f2fe", text: "#f1f5f9", muted: "#94a3b8", card: "rgba(56,189,248,0.05)" },
+        textbook_light: { bg1: "#f8fafc", bg2: "#e2e8f0", accent: "#2563eb", title: "#0f172a", text: "#1e293b", muted: "#475569", card: "rgba(255,255,255,0.85)" }
+      };
+      const th = themes[themeId] || themes.history_gold;
+
+      // Background gradient
+      const grad = ctx.createLinearGradient(0, 0, W, H);
+      grad.addColorStop(0, th.bg1);
+      grad.addColorStop(1, th.bg2);
+      ctx.fillStyle = grad;
+      ctx.fillRect(0, 0, W, H);
+
+      // Subtle card panel
+      ctx.fillStyle = th.card;
+      ctx.beginPath();
+      ctx.roundRect(56, 52, W - 112, H - 120, 24);
+      ctx.fill();
+      ctx.strokeStyle = th.accent;
+      ctx.globalAlpha = 0.28;
+      ctx.lineWidth = 2;
+      ctx.stroke();
+      ctx.globalAlpha = 1;
+
+      // Top accent bar
+      ctx.fillStyle = th.accent;
+      ctx.fillRect(56, 52, W - 112, 8);
+
+      if (slide.isTitleSlide) {
+        ctx.textAlign = "center";
+        ctx.fillStyle = th.accent;
+        ctx.font = "700 28px 'Hind Siliguri', sans-serif";
+        ctx.fillText(slide.body || "অডিওবুক উপস্থাপনা", W / 2, 230);
+
+        ctx.fillStyle = th.title;
+        ctx.font = "700 54px 'Hind Siliguri', sans-serif";
+        const titleLines = wrapCanvasLines(ctx, slide.heading, W - 220);
+        let y = 320;
+        titleLines.slice(0, 4).forEach(line => {
+          ctx.fillText(line, W / 2, y);
+          y += 72;
+        });
+      } else {
+        ctx.textAlign = "left";
+        ctx.fillStyle = th.accent;
+        ctx.font = "700 26px 'Hind Siliguri', sans-serif";
+        ctx.fillText(slide.heading.slice(0, 70), 96, 118);
+
+        ctx.fillStyle = th.text;
+        let fontSize = 34;
+        let lines = [];
+        while (fontSize >= 22) {
+          ctx.font = `500 ${fontSize}px 'Hind Siliguri', sans-serif`;
+          lines = wrapCanvasLines(ctx, slide.body, W - 192);
+          if (lines.length * (fontSize * 1.55) <= 440) break;
+          fontSize -= 3;
+        }
+
+        const lineHeight = fontSize * 1.55;
+        let y = 185;
+        lines.forEach(line => {
+          if (line === "") {
+            y += lineHeight * 0.45;
+          } else {
+            ctx.fillText(line, 96, y);
+            y += lineHeight;
+          }
+        });
+      }
+
+      // Footer & progress bar
+      ctx.textAlign = "right";
+      ctx.fillStyle = th.muted;
+      ctx.font = "600 22px 'Hind Siliguri', sans-serif";
+      ctx.fillText(`স্লাইড ${index + 1} / ${total}`, W - 70, H - 28);
+
+      const progW = ((index + 1) / total) * (W - 112);
+      ctx.fillStyle = th.accent;
+      ctx.fillRect(56, H - 16, progW, 6);
+    }
+
+    function drawCurrentSlide() {
+      if (!studioSlides.length) return;
+      const canvas = document.getElementById("slideCanvas");
+      const theme = document.getElementById("slideThemeSelect").value;
+      renderSlideToCanvas(canvas, studioSlides[currentSlideIdx], currentSlideIdx, studioSlides.length, theme);
+      document.getElementById("slideCounter").innerText = `স্লাইড ${currentSlideIdx + 1} / ${studioSlides.length}`;
+    }
+
+    function prevSlide() {
+      if (currentSlideIdx > 0) {
+        currentSlideIdx--;
+        drawCurrentSlide();
+      }
+    }
+
+    function nextSlide() {
+      if (currentSlideIdx < studioSlides.length - 1) {
+        currentSlideIdx++;
+        drawCurrentSlide();
+      }
+    }
+
+    function toggleSlideShowPlay() {
+      const sAudio = document.getElementById("studioAudio");
+      if (sAudio.paused) {
+        if (!slideTimings.length && isFinite(sAudio.duration)) computeSlideTimings(sAudio.duration);
+        sAudio.play();
+      } else {
+        sAudio.pause();
+      }
+    }
+
+    async function convertToAiBulletSlides() {
+      const apiKey = document.getElementById("geminiKeyStep3").value.trim() || document.getElementById("geminiKey").value.trim();
+      if (!apiKey) {
+        setStatus("step5Status", "AI বুলেট-পয়েন্ট স্লাইডের জন্য ৩ নম্বর ধাপে আপনার Gemini API Key দিন।", "err");
+        return;
+      }
+
+      const btn = document.getElementById("aiBulletBtn");
+      btn.disabled = true;
+      setStatus("step5Status", "✨ AI দিয়ে মূল পয়েন্ট বের করে সুন্দর স্লাইড বানানো হচ্ছে...", "info");
+
+      try {
+        const res = await fetch("/api/make_summary_slides", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            title: studioRawTitle,
+            content: studioRawContent,
+            gemini_api_key: apiKey
+          })
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "স্লাইড বানানো যায়নি");
+
+        const aiSlides = [{ isTitleSlide: true, heading: studioRawTitle, body: "সারসংক্ষেপ ও মূল পয়েন্ট" }];
+        data.slides.forEach(s => {
+          aiSlides.push({ isTitleSlide: false, heading: s.title, body: s.content });
+        });
+
+        studioSlides = aiSlides;
+        currentSlideIdx = 0;
+        const sAudio = document.getElementById("studioAudio");
+        if (isFinite(sAudio.duration)) computeSlideTimings(sAudio.duration);
+        drawCurrentSlide();
+        setStatus("step5Status", `✅ ${studioSlides.length}টি AI বুলেট-পয়েন্ট স্লাইড তৈরি হয়েছে! এখন চাইলে ভিডিও বানাতে পারেন।`, "info");
+      } catch (err) {
+        setStatus("step5Status", err.message, "err");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function exportMp4Video() {
+      if (!studioSlides.length || !studioJobId) return;
+
+      const btn = document.getElementById("makeVideoBtn");
+      btn.disabled = true;
+      setStatus("step5Status", "🎬 স্লাইড ছবি ও অডিও জুড়ে HD MP4 ভিডিও তৈরি হচ্ছে... (১০-৩০ সেকেন্ড সময় লাগতে পারে)", "info");
+
+      await document.fonts.ready;
+      const sAudio = document.getElementById("studioAudio");
+      if (!isFinite(sAudio.duration) || sAudio.duration <= 0) {
+        await new Promise(resolve => {
+          sAudio.addEventListener("loadedmetadata", resolve, { once: true });
+          sAudio.load();
+        });
+      }
+
+      const timings = computeSlideTimings(sAudio.duration || (studioSlides.length * 6));
+      const theme = document.getElementById("slideThemeSelect").value;
+      const offCanvas = document.createElement("canvas");
+
+      const slidePayload = studioSlides.map((sl, i) => {
+        renderSlideToCanvas(offCanvas, sl, i, studioSlides.length, theme);
+        return {
+          image_base64: offCanvas.toDataURL("image/png"),
+          duration: timings[i] ? timings[i].duration : 5.0
+        };
       });
 
-      container.innerHTML = html;
+      try {
+        const res = await fetch("/api/make_video", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            job_id: studioJobId,
+            audio_filename: studioAudioFilename,
+            slides: slidePayload
+          })
+        });
+        const data = await res.json();
+
+        if (res.status === 501) {
+          setStatus("step5Status", "⚠️ আপনার কম্পিউটারে FFmpeg ইনস্টল নেই, তাই ব্রাউজার দিয়ে সরাসরি ভিডিও রেকর্ড হচ্ছে (ভিডিও শেষ না হওয়া পর্যন্ত ট্যাব খোলা রাখুন)...", "warn");
+          await recordVideoInBrowserFallback(sAudio, timings, theme);
+          return;
+        }
+
+        if (!res.ok) throw new Error(data.detail || "ভিডিও তৈরি ব্যর্থ হয়েছে");
+
+        const box = document.getElementById("videoResultBox");
+        box.classList.remove("hidden");
+        box.innerHTML = `
+          <div class="audio-result-card" style="border-color: var(--success);">
+            <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+              <strong>🎉 আপনার HD MP4 ভিডিও প্রস্তুত!</strong>
+              <a class="btn btn-success btn-sm" href="${data.download_url}" download="${escapeHtml(data.download_name)}">⬇️ MP4 ভিডিও ডাউনলোড করুন</a>
+            </div>
+            <video controls src="${data.play_url}"></video>
+          </div>
+        `;
+        setStatus("step5Status", "✅ HD MP4 ভিডিও সফলভাবে তৈরি হয়েছে!", "info");
+      } catch (err) {
+        setStatus("step5Status", err.message, "err");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function recordVideoInBrowserFallback(audioEl, timings, theme) {
+      const canvas = document.getElementById("slideCanvas");
+      const stream = canvas.captureStream(2);
+      const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+      const resp = await fetch(audioEl.src);
+      const buf = await audioCtx.decodeAudioData(await resp.arrayBuffer());
+      const src = audioCtx.createBufferSource();
+      src.buffer = buf;
+      const dest = audioCtx.createMediaStreamDestination();
+      src.connect(dest);
+
+      const combined = new MediaStream([...stream.getVideoTracks(), ...dest.stream.getAudioTracks()]);
+      const mime = MediaRecorder.isTypeSupported("video/mp4") ? "video/mp4" : "video/webm";
+      const rec = new MediaRecorder(combined, { mimeType: mime });
+      const chunks = [];
+      rec.ondataavailable = e => { if (e.data.size) chunks.push(e.data); };
+
+      const done = new Promise(resolve => { rec.onstop = resolve; });
+      rec.start();
+      src.start();
+
+      const startT = performance.now();
+      const timer = setInterval(() => {
+        const elapsed = (performance.now() - startT) / 1000;
+        for (let i = 0; i < timings.length; i++) {
+          if (elapsed >= timings[i].start && elapsed < timings[i].end) {
+            currentSlideIdx = i;
+            drawCurrentSlide();
+            break;
+          }
+        }
+      }, 400);
+
+      src.onended = () => {
+        clearInterval(timer);
+        rec.stop();
+        audioCtx.close();
+      };
+
+      await done;
+      const blob = new Blob(chunks, { type: mime });
+      const url = URL.createObjectURL(blob);
+      const ext = mime.includes("mp4") ? "mp4" : "webm";
+
+      const box = document.getElementById("videoResultBox");
+      box.classList.remove("hidden");
+      box.innerHTML = `
+        <div class="audio-result-card" style="border-color: var(--success);">
+          <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px;">
+            <strong>🎉 ভিডিও প্রস্তুত!</strong>
+            <a class="btn btn-success btn-sm" href="${url}" download="audiobook_video.${ext}">⬇️ ভিডিও ডাউনলোড (${ext.toUpperCase()})</a>
+          </div>
+          <video controls src="${url}"></video>
+        </div>
+      `;
+      setStatus("step5Status", "✅ ভিডিও সফলভাবে তৈরি হয়েছে!", "info");
     }
   </script>
 </body>

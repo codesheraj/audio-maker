@@ -5,3 +5,4 @@ edge-tts
 pypdf
 pymupdf
 python-docx
+imageio-ffmpeg

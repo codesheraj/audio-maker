@@ -1,0 +1,727 @@
+<!DOCTYPE html>
+<html lang="bn">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>স্মার্ট অডিওবুক, স্লাইড ও ভিডিও স্টুডিও</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+  <style>
+    :root { --bg:#0f172a; --card:#1e293b; --card2:#273549; --border:#334155; --text:#f8fafc; --muted:#94a3b8; --accent:#38bdf8; --accent2:#818cf8; --success:#22c55e; }
+    * { box-sizing: border-box; }
+    html, body { margin:0; padding:0; overflow-x:hidden; width:100%; }
+    body { font-family:'Hind Siliguri',system-ui,sans-serif; background:radial-gradient(circle at top right,#1e1b4b 0%,var(--bg) 45%); color:var(--text); min-height:100vh; line-height:1.6; overflow-wrap:anywhere; }
+    .container { width:100%; max-width:1080px; margin:0 auto; padding:24px 16px 60px; }
+    header { text-align:center; margin-bottom:24px; }
+    header h1 { margin:0; font-size:clamp(1.5rem,4vw,2rem); background:linear-gradient(90deg,#38bdf8,#a78bfa); -webkit-background-clip:text; background-clip:text; -webkit-text-fill-color:transparent; }
+    header p { margin:6px 0 0; color:var(--muted); }
+    .step-card { background:var(--card); border:1px solid var(--border); border-radius:16px; padding:20px; margin-bottom:20px; box-shadow:0 12px 30px rgba(0,0,0,.25); max-width:100%; min-width:0; overflow:hidden; }
+    .step-title { display:flex; align-items:center; gap:10px; font-size:1.2rem; font-weight:700; margin:0 0 14px; flex-wrap:wrap; }
+    .badge { background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#0f172a; width:30px; height:30px; border-radius:50%; display:inline-flex; align-items:center; justify-content:center; font-weight:700; flex-shrink:0; }
+    .upload-zone { border:2px dashed var(--border); border-radius:12px; padding:18px; text-align:center; background:rgba(15,23,42,.45); cursor:pointer; margin-bottom:14px; }
+    .upload-zone:hover { border-color:var(--accent); background:rgba(56,189,248,.06); }
+    textarea, input[type="text"], input[type="password"], input[type="number"], select { width:100%; max-width:100%; background:#0f172a; color:var(--text); border:1px solid var(--border); border-radius:10px; padding:10px 12px; font-family:inherit; font-size:.97rem; outline:none; }
+    textarea:focus, input:focus, select:focus { border-color:var(--accent); }
+    textarea { min-height:160px; resize:vertical; white-space:pre-wrap; overflow-wrap:break-word; }
+    .row { display:flex; flex-wrap:wrap; gap:10px; align-items:center; margin-top:12px; min-width:0; }
+    .btn { background:linear-gradient(135deg,var(--accent),var(--accent2)); color:#0f172a; border:none; border-radius:10px; padding:10px 18px; font-family:inherit; font-size:.97rem; font-weight:700; cursor:pointer; display:inline-flex; align-items:center; gap:6px; text-decoration:none; max-width:100%; }
+    .btn:disabled { opacity:.5; cursor:not-allowed; }
+    .btn-secondary { background:var(--card2); color:var(--text); border:1px solid var(--border); }
+    .btn-success { background:var(--success); color:#052e16; }
+    .btn-video { background:linear-gradient(135deg,#f43f5e,#f59e0b); color:#fff; }
+    .btn-sm { padding:7px 14px; font-size:.88rem; }
+    .btn-danger { background:rgba(239,68,68,.18); color:#fca5a5; border:1px solid rgba(239,68,68,.4); padding:7px 12px; font-size:.88rem; }
+    .ai-box, .chapter-card, .audio-result-card { background:rgba(15,23,42,.55); border:1px solid var(--border); border-radius:12px; padding:14px; margin-top:12px; max-width:100%; min-width:0; }
+    .chapter-header { display:flex; justify-content:space-between; align-items:center; gap:10px; margin-bottom:10px; flex-wrap:wrap; }
+    .chapter-audio-box { margin-top:10px; padding:12px; border-radius:10px; background:rgba(30,41,59,.7); border:1px solid var(--border); }
+    .preset-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(min(250px,100%),1fr)); gap:12px; margin-bottom:16px; }
+    .preset-card { background:#0f172a; border:2px solid var(--border); border-radius:12px; padding:14px; cursor:pointer; min-width:0; }
+    .preset-card.active { border-color:var(--accent); background:rgba(56,189,248,.1); }
+    .cat-tag { display:inline-block; font-size:.76rem; font-weight:700; padding:2px 9px; border-radius:999px; background:rgba(129,140,248,.2); color:#c7d2fe; margin-bottom:6px; }
+    .cat-tag.gemini { background:rgba(56,189,248,.22); color:#7dd3fc; }
+    .preset-name { font-weight:700; font-size:.96rem; margin-bottom:4px; }
+    .preset-desc { font-size:.84rem; color:var(--muted); }
+    .sliders { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(230px,100%),1fr)); gap:14px; background:rgba(15,23,42,.55); padding:14px; border-radius:12px; border:1px solid var(--border); margin-bottom:14px; }
+    .sliders > div { min-width:0; }
+    input[type="range"] { width:100%; accent-color:var(--accent); }
+    .status-msg { margin-top:10px; padding:10px 14px; border-radius:10px; font-size:.94rem; display:none; white-space:pre-wrap; overflow-wrap:anywhere; word-break:break-word; }
+    .status-info { display:block; background:rgba(56,189,248,.15); border:1px solid rgba(56,189,248,.35); color:#bae6fd; }
+    .status-warn { display:block; background:rgba(245,158,11,.15); border:1px solid rgba(245,158,11,.4); color:#fde68a; }
+    .status-err { display:block; background:rgba(239,68,68,.18); border:1px solid rgba(239,68,68,.4); color:#fecaca; }
+    audio, video { width:100%; max-width:100%; margin-top:8px; border-radius:10px; }
+    .slide-canvas-wrap { background:#020617; border-radius:14px; overflow:hidden; border:1px solid var(--border); margin-top:12px; }
+    #slideCanvas { width:100%; max-width:100%; height:auto; display:block; }
+    .slide-controls { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:10px; margin-top:12px; }
+    .hidden { display:none; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <header>
+      <h1>স্মার্ট অডিওবুক, স্লাইড ও ভিডিও স্টুডিও</h1>
+      <p>PDF থেকে AI স্ক্যান, দাঁড়ি-কমা ও অধ্যায় সাজানো, অডিও, স্লাইড-শো এবং HD MP4 ভিডিও</p>
+    </header>
+
+    <section class="step-card">
+      <h2 class="step-title"><span class="badge">১</span> PDF, Docs (DOCX), বা টেক্সট দিন</h2>
+      <div class="upload-zone" onclick="document.getElementById('fileInput').click()">
+        <input type="file" id="fileInput" accept=".pdf,.docx,.txt,.md" class="hidden" onchange="handleFileUpload(event)" />
+        <strong>ফাইল আপলোড করতে এখানে ক্লিক করুন</strong> (.pdf, .docx, .txt)<br>
+        <span style="color:var(--muted);font-size:.9rem;" id="fileStatus">অথবা নিচের বক্সে সরাসরি আপনার লেখা পেস্ট করুন</span>
+      </div>
+
+      <div id="pdfToolsBox" class="ai-box hidden" style="margin-bottom:12px;border-color:var(--accent);">
+        <div style="font-weight:700;margin-bottom:6px;color:#7dd3fc;" id="pdfPageInfoTitle">🤖 PDF-এর সব পেজ AI দিয়ে স্ক্যান করুন:</div>
+        <div style="margin-bottom:10px;">
+          <label style="font-size:.88rem;color:var(--muted);">Gemini API Key (AI দিয়ে PDF স্ক্যান করার জন্য):</label>
+          <input type="password" id="geminiKeyOcr" placeholder="AIzaSy... আপনার Gemini API Key দিন" oninput="syncApiKey(this.value)" style="margin-top:4px;" />
+        </div>
+        <div style="display:flex;flex-wrap:wrap;gap:10px;align-items:flex-end;">
+          <div style="width:105px;"><label style="font-size:.84rem;color:var(--muted);">শুরু পেজ</label><input type="number" id="ocrStartPage" value="1" min="1" /></div>
+          <div style="width:105px;"><label style="font-size:.84rem;color:var(--muted);">শেষ পেজ</label><input type="number" id="ocrEndPage" value="10" min="1" /></div>
+          <button class="btn btn-sm" id="aiScanAllBtn" onclick="scanAllPdfWithAi()">🤖 পুরো PDF সব পেজ AI দিয়ে স্ক্যান করুন</button>
+          <button class="btn btn-secondary btn-sm" id="aiOcrBtn" onclick="extractRangeWithAiOcr()">📷 শুধু এই পেজগুলো স্ক্যান করুন</button>
+          <button class="btn btn-danger hidden" id="stopOcrBtn" onclick="stopOcr=true">⏹️ স্ক্যান থামান</button>
+          <button class="btn btn-secondary btn-sm" onclick="clearRawText()">🗑️ বক্স খালি করুন</button>
+        </div>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:.88rem;color:var(--muted);margin-top:8px;">
+          <input type="checkbox" id="appendOcrCheck" checked /> আগের তোলা লেখার সাথে নতুন পেজগুলো পরপর যোগ হবে (Append)
+        </label>
+      </div>
+
+      <textarea id="rawText" placeholder="এখানে আপনার লেখা পেস্ট করুন অথবা উপরে PDF আপলোড করে AI স্ক্যান বাটনে ক্লিক করুন..."></textarea>
+
+      <div class="ai-box">
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;">
+          <input type="checkbox" id="useAiCheck" onchange="toggleAiInput()" /> অধ্যায় ও দাঁড়ি-কমা সাজাতেও AI ব্যবহার করতে চাই
+        </label>
+        <div id="aiKeyWrap" class="hidden" style="margin-top:10px;">
+          <input type="password" id="geminiKey" placeholder="আপনার Google Gemini API Key দিন" oninput="syncApiKey(this.value)" />
+        </div>
+      </div>
+
+      <div class="row">
+        <button class="btn" id="prepareBtn" onclick="prepareText()">✨ লেখা সাজান ও অধ্যায় তৈরি করুন</button>
+        <button class="btn btn-danger hidden" id="stopPrepareBtn" onclick="stopPrepare=true">⏹️ থামান</button>
+      </div>
+      <div id="step1Status" class="status-msg"></div>
+    </section>
+
+    <section class="step-card hidden" id="step2Card">
+      <h2 class="step-title"><span class="badge">২</span> সাজানো লেখা ও অধ্যায়সমূহ</h2>
+      <p style="color:var(--muted);margin-top:-6px;font-size:.9rem;">নিচে ৩ নম্বর ধাপে ভয়েস বাছাই করে প্রতিটি অধ্যায়ের পাশে থাকা <strong>"🎙️ এই অধ্যায়টি অডিও করুন"</strong> বাটন দিয়ে অডিও ও স্লাইড/ভিডিও বানান।</p>
+      <div id="chaptersContainer"></div>
+      <div class="row"><button class="btn btn-secondary" onclick="addEmptyChapter()">+ নতুন অধ্যায় যোগ করুন</button></div>
+    </section>
+
+    <section class="step-card hidden" id="step3Card">
+      <h2 class="step-title"><span class="badge">৩</span> অডিও ভয়েস মডেল নির্বাচন করুন</h2>
+      <div class="preset-grid" id="presetGrid"></div>
+
+      <div id="geminiOptionsBox" class="sliders">
+        <div>
+          <label style="font-weight:600;">Gemini API Key (<a href="https://aistudio.google.com/apikey" target="_blank" style="color:var(--accent);">ফ্রি Key নিন</a>)</label>
+          <input type="password" id="geminiKeyStep3" placeholder="AIzaSy... আপনার Gemini API Key দিন" oninput="syncApiKey(this.value)" style="margin-top:6px;" />
+        </div>
+        <div>
+          <label style="font-weight:600;">Gemini ভয়েস মডেল</label>
+          <select id="geminiTtsModel" style="margin-top:6px;">
+            <option value="gemini-3.8-flash-lite-tts">Gemini 3.8 Flash-Lite TTS (দ্রুত)</option>
+            <option value="gemini-3.8-flash-tts">Gemini 3.8 Flash TTS (সেরা কোয়ালিটি)</option>
+          </select>
+        </div>
+        <div style="grid-column:1 / -1;">
+          <label style="font-weight:600;">ভয়েস বলার ধরন / স্টাইল</label>
+          <input type="text" id="stylePromptInput" placeholder="যেমন: Poised, calm documentary narration" style="margin-top:6px;" />
+        </div>
+      </div>
+
+      <div id="edgeSlidersBox" class="sliders hidden">
+        <div><label>কথার গতি (Speed): <strong id="rateVal">0%</strong></label><input type="range" id="rateRange" min="-30" max="30" value="0" oninput="document.getElementById('rateVal').innerText=(this.value>0?'+':'')+this.value+'%'" /></div>
+        <div><label>স্বরের গভীরতা (Pitch): <strong id="pitchVal">0Hz</strong></label><input type="range" id="pitchRange" min="-10" max="10" value="0" oninput="document.getElementById('pitchVal').innerText=(this.value>0?'+':'')+this.value+'Hz'" /></div>
+      </div>
+
+      <label style="display:flex;align-items:center;gap:8px;cursor:pointer;margin-bottom:10px;">
+        <input type="checkbox" id="includeTitles" checked /> প্রতিটি অডিওর শুরুতে অধ্যায়ের নাম বলবে
+      </label>
+
+      <div class="row">
+        <button class="btn btn-secondary" id="previewBtn" onclick="previewVoice()">🔊 ভয়েস টেস্ট (Preview)</button>
+        <button class="btn" id="synthBtn" onclick="generateAudio()">🎙️ সব অধ্যায় একসাথে অডিও করুন</button>
+      </div>
+      <div id="previewPlayerWrap" class="hidden" style="margin-top:12px;"><audio id="previewAudio" controls></audio></div>
+      <div id="step3Status" class="status-msg"></div>
+    </section>
+
+    <section class="step-card hidden" id="step4Card">
+      <h2 class="step-title"><span class="badge">৪</span> অডিও শুনুন ও ডাউনলোড করুন</h2>
+      <div id="audioResults"></div>
+    </section>
+
+    <section class="step-card hidden" id="step5Card">
+      <h2 class="step-title"><span class="badge">৫</span> স্লাইড ও HD ভিডিও স্টুডিও <span id="studioTargetName" style="font-size:.95rem;color:var(--accent);font-weight:500;"></span></h2>
+      <div class="sliders" style="margin-bottom:12px;">
+        <div>
+          <label style="font-weight:600;">স্লাইড থিম</label>
+          <select id="slideThemeSelect" onchange="drawCurrentSlide()" style="margin-top:6px;">
+            <option value="history_gold">ইতিহাস ও ডকুমেন্টারি (Royal Dark Gold)</option>
+            <option value="philosophy_indigo">দর্শন ও মননশীল (Midnight Indigo)</option>
+            <option value="textbook_light">পাঠ্যবই ও একাডেমিক (Clean Light)</option>
+          </select>
+        </div>
+        <div style="display:flex;align-items:flex-end;">
+          <button class="btn btn-secondary btn-sm" id="aiBulletBtn" onclick="convertToAiBulletSlides()">✨ AI দিয়ে বুলেট-পয়েন্ট স্লাইড বানান</button>
+        </div>
+      </div>
+      <div class="slide-canvas-wrap"><canvas id="slideCanvas" width="1280" height="720"></canvas></div>
+      <div class="slide-controls">
+        <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+          <button class="btn btn-secondary btn-sm" onclick="prevSlide()">◀ আগের স্লাইড</button>
+          <strong id="slideCounter" style="min-width:95px;text-align:center;">স্লাইড ১ / ১</strong>
+          <button class="btn btn-secondary btn-sm" onclick="nextSlide()">পরের স্লাইড ▶</button>
+        </div>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button class="btn btn-secondary btn-sm" onclick="toggleSlideShowPlay()">▶️ অডিওসহ স্লাইড-শো</button>
+          <button class="btn btn-video btn-sm" id="makeVideoBtn" onclick="exportMp4Video()">🎬 HD MP4 ভিডিও তৈরি ও ডাউনলোড</button>
+        </div>
+      </div>
+      <audio id="studioAudio" controls class="hidden" style="margin-top:12px;"></audio>
+      <div id="step5Status" class="status-msg"></div>
+      <div id="videoResultBox" class="hidden" style="margin-top:14px;"></div>
+    </section>
+  </div>
+
+  <script>
+    var presets=[], selectedPresetId="gemini_cruz", chapters=[], uploadedFileObj=null, totalPdfPages=0;
+    var stopPrepare=false, stopOcr=false, studioSlides=[], currentSlideIdx=0, studioJobId="", studioAudioFilename="", studioRawTitle="", studioRawContent="", slideTimings=[];
+
+    window.addEventListener("DOMContentLoaded", async function() {
+      var savedKey = localStorage.getItem("gemini_api_key") || "";
+      if (savedKey) syncApiKey(savedKey);
+      var res = await fetch("/api/voices");
+      var data = await res.json();
+      presets = data.presets || [];
+      renderPresets();
+      updateEngineUI();
+      var sAudio = document.getElementById("studioAudio");
+      sAudio.addEventListener("timeupdate", function() {
+        if (!slideTimings.length || sAudio.paused) return;
+        var t = sAudio.currentTime;
+        for (var i=0; i<slideTimings.length; i++) {
+          if (t >= slideTimings[i].start && t < slideTimings[i].end) {
+            if (currentSlideIdx !== i) { currentSlideIdx = i; drawCurrentSlide(); }
+            break;
+          }
+        }
+      });
+    });
+
+    function syncApiKey(val) {
+      ["geminiKey","geminiKeyStep3","geminiKeyOcr"].forEach(function(id) { var el=document.getElementById(id); if(el && el.value!==val) el.value=val; });
+      localStorage.setItem("gemini_api_key", (val||"").trim());
+    }
+    function getGeminiApiKey() {
+      return document.getElementById("geminiKeyOcr").value.trim() || document.getElementById("geminiKey").value.trim() || document.getElementById("geminiKeyStep3").value.trim();
+    }
+    function toggleAiInput() { document.getElementById("aiKeyWrap").classList.toggle("hidden", !document.getElementById("useAiCheck").checked); }
+    function setStatus(id, msg, type) { var el=document.getElementById(id); el.className="status-msg status-"+(type||"info"); el.innerText=msg; }
+    function clearStatus(id) { var el=document.getElementById(id); el.className="status-msg"; el.innerText=""; }
+    function escapeHtml(s) { return String(s||"").replace(/[&<>"']/g, function(m){ return {"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[m]; }); }
+    function clearRawText() {
+      document.getElementById("rawText").value = "";
+      document.getElementById("ocrStartPage").value = 1;
+      document.getElementById("ocrEndPage").value = totalPdfPages > 0 ? Math.min(10, totalPdfPages) : 10;
+      clearStatus("step1Status");
+    }
+
+    async function handleFileUpload(e) {
+      var file = e.target.files[0]; if (!file) return;
+      uploadedFileObj = file; totalPdfPages = 0;
+      document.getElementById("fileStatus").innerText = "ফাইল পড়া হচ্ছে: " + file.name + "...";
+      clearStatus("step1Status");
+      var fd = new FormData(); fd.append("file", file);
+      try {
+        var res = await fetch("/api/extract", { method:"POST", body:fd });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "ফাইল পড়তে ব্যর্থ");
+        document.getElementById("rawText").value = data.text || "";
+        if (data.is_pdf) {
+          totalPdfPages = data.total_pages || 0;
+          document.getElementById("pdfToolsBox").classList.remove("hidden");
+          document.getElementById("ocrStartPage").value = 1;
+          document.getElementById("ocrEndPage").value = Math.min(10, totalPdfPages || 10);
+          document.getElementById("pdfPageInfoTitle").innerText = "🤖 মোট " + totalPdfPages + " পেজের PDF — পুরো PDF বা নির্দিষ্ট পেজ AI দিয়ে স্ক্যান করুন:";
+          document.getElementById("fileStatus").innerText = "✅ লোড হয়েছে: " + file.name + " (মোট " + totalPdfPages + " পেজ, টেক্সট " + data.extracted_pages + " পেজে)";
+          if (data.char_count === 0) setStatus("step1Status", "📷 এই PDF-এ " + totalPdfPages + "টি পেজই ছবি/স্ক্যান করা! উপরের '🤖 পুরো PDF সব পেজ AI দিয়ে স্ক্যান করুন' চাপুন।", "warn");
+          else if (data.extracted_pages < totalPdfPages) setStatus("step1Status", "⚠️ কিছু পেজে লেখা ছিল না। উপরের '🤖 পুরো PDF সব পেজ AI দিয়ে স্ক্যান করুন' চাপলে সব পেজ শুদ্ধভাবে আসবে।", "warn");
+        } else {
+          document.getElementById("pdfToolsBox").classList.add("hidden");
+          document.getElementById("fileStatus").innerText = "✅ লোড হয়েছে: " + file.name + " (" + data.char_count + " অক্ষর)";
+        }
+      } catch (err) {
+        document.getElementById("fileStatus").innerText = "❌ সমস্যা হয়েছে";
+        if (file.name.toLowerCase().endsWith(".pdf")) document.getElementById("pdfToolsBox").classList.remove("hidden");
+        setStatus("step1Status", err.message, "err");
+      }
+    }
+
+    async function callAiOcrBatch(startPage, endPage, apiKey) {
+      var fd = new FormData();
+      fd.append("file", uploadedFileObj); fd.append("gemini_api_key", apiKey);
+      fd.append("start_page", startPage); fd.append("end_page", endPage);
+      var res = await fetch("/api/extract_ai_ocr", { method:"POST", body:fd });
+      var data = await res.json();
+      if (!res.ok) throw new Error(data.detail || "AI OCR ব্যর্থ হয়েছে");
+      return data;
+    }
+
+    async function extractRangeWithAiOcr() {
+      if (!uploadedFileObj) return setStatus("step1Status", "প্রথমে একটি PDF আপলোড করুন।", "err");
+      var apiKey = getGeminiApiKey();
+      if (!apiKey) return setStatus("step1Status", "AI স্ক্যানের জন্য Gemini API Key দিন।", "err");
+      var s = parseInt(document.getElementById("ocrStartPage").value, 10) || 1;
+      var e = parseInt(document.getElementById("ocrEndPage").value, 10) || (s + 9);
+      var btn = document.getElementById("aiOcrBtn"), allBtn = document.getElementById("aiScanAllBtn");
+      btn.disabled = true; allBtn.disabled = true;
+      setStatus("step1Status", "🔍 পেজ " + s + " থেকে " + e + " পর্যন্ত AI স্ক্যান হচ্ছে...", "info");
+      try {
+        var data = await callAiOcrBatch(s, e, apiKey);
+        var box = document.getElementById("rawText");
+        box.value = (document.getElementById("appendOcrCheck").checked && box.value.trim()) ? (box.value.trim() + "\n\n" + data.text) : data.text;
+        box.scrollTop = box.scrollHeight;
+        totalPdfPages = data.total_pages || totalPdfPages;
+        if (data.processed_to < totalPdfPages) {
+          document.getElementById("ocrStartPage").value = data.processed_to + 1;
+          document.getElementById("ocrEndPage").value = Math.min(totalPdfPages, data.processed_to + 10);
+        }
+        setStatus("step1Status", "✅ পেজ " + data.processed_from + "–" + data.processed_to + " নির্ভুলভাবে তোলা হয়েছে!", "info");
+      } catch (err) { setStatus("step1Status", err.message, "err"); }
+      finally { btn.disabled = false; allBtn.disabled = false; }
+    }
+
+    async function scanAllPdfWithAi() {
+      if (!uploadedFileObj) return setStatus("step1Status", "প্রথমে একটি PDF আপলোড করুন।", "err");
+      var apiKey = getGeminiApiKey();
+      if (!apiKey) return setStatus("step1Status", "পুরো PDF স্ক্যান করতে Gemini API Key দিন।", "err");
+      var startPage = parseInt(document.getElementById("ocrStartPage").value, 10) || 1;
+      var box = document.getElementById("rawText");
+      if (startPage === 1 && box.value.trim()) {
+        if (confirm("বক্সে থাকা আগের অস্পষ্ট লেখা মুছে ১ নম্বর পেজ থেকে পরিষ্কার করে AI লেখা বসাবে?")) box.value = "";
+      }
+      stopOcr = false;
+      var allBtn = document.getElementById("aiScanAllBtn"), rangeBtn = document.getElementById("aiOcrBtn"), stopBtn = document.getElementById("stopOcrBtn");
+      allBtn.disabled = true; rangeBtn.disabled = true; stopBtn.classList.remove("hidden");
+      var curr = startPage, targetTotal = totalPdfPages || 9999, batchSize = 8;
+      try {
+        while (curr <= targetTotal) {
+          if (stopOcr) break;
+          var batchEnd = Math.min(targetTotal, curr + batchSize - 1);
+          var pct = totalPdfPages ? Math.round(((curr - 1) / totalPdfPages) * 100) : 0;
+          setStatus("step1Status", "🤖 AI দিয়ে পুরো PDF স্ক্যান চলছে... পেজ " + curr + "–" + batchEnd + " (মোট " + (totalPdfPages||"?") + " পেজ · " + pct + "%)", "info");
+          var data = await callAiOcrBatch(curr, batchEnd, apiKey);
+          targetTotal = data.total_pages; totalPdfPages = data.total_pages;
+          if (data.text && data.text.trim()) {
+            box.value = box.value.trim() ? (box.value.trim() + "\n\n" + data.text.trim()) : data.text.trim();
+            box.scrollTop = box.scrollHeight;
+          }
+          curr = data.processed_to + 1;
+          if (curr <= targetTotal) {
+            document.getElementById("ocrStartPage").value = curr;
+            document.getElementById("ocrEndPage").value = Math.min(targetTotal, curr + batchSize - 1);
+            await new Promise(function(r){ setTimeout(r, 1000); });
+          }
+        }
+        if (stopOcr) setStatus("step1Status", "⏹️ স্ক্যান থামানো হয়েছে! পেজ " + (curr - 1) + " পর্যন্ত সেভ আছে।", "warn");
+        else setStatus("step1Status", "✅ পুরো PDF (" + totalPdfPages + " পেজ) AI দিয়ে তোলা শেষ! এখন '✨ লেখা সাজান ও অধ্যায় তৈরি করুন' চাপুন।", "info");
+      } catch (err) {
+        document.getElementById("ocrStartPage").value = curr;
+        setStatus("step1Status", "⚠️ পেজ " + curr + "-এ থেমেছে (" + err.message + ")। আগের পেজ সেভ আছে, আবার ক্লিক করলে পেজ " + curr + " থেকেই চালু হবে!", "err");
+      } finally { allBtn.disabled = false; rangeBtn.disabled = false; stopBtn.classList.add("hidden"); }
+    }
+
+    function splitRawTextForChunks(text, maxChars) {
+      maxChars = maxChars || 4200;
+      if (text.length <= maxChars) return [text];
+      var paras = text.split(/\n{2,}/), chunks = [], curr = "";
+      for (var i=0; i<paras.length; i++) {
+        var p = paras[i].trim(); if (!p) continue;
+        if (curr.length + p.length + 2 <= maxChars) curr = curr ? (curr + "\n\n" + p) : p;
+        else {
+          if (curr) chunks.push(curr);
+          if (p.length > maxChars) { for (var j=0; j<p.length; j+=maxChars) chunks.push(p.slice(j, j+maxChars)); curr=""; }
+          else curr = p;
+        }
+      }
+      if (curr) chunks.push(curr);
+      return chunks;
+    }
+
+    async function prepareText() {
+      var text = document.getElementById("rawText").value.trim();
+      if (!text) return setStatus("step1Status", "অনুগ্রহ করে টেক্সট দিন বা ফাইল আপলোড করুন।", "err");
+      var useAi = document.getElementById("useAiCheck").checked, apiKey = getGeminiApiKey();
+      var btn = document.getElementById("prepareBtn"), stopBtn = document.getElementById("stopPrepareBtn");
+      btn.disabled = true; stopPrepare = false;
+
+      if (!useAi || !apiKey) {
+        setStatus("step1Status", "লেখা পরিষ্কার করা হচ্ছে ও অধ্যায় সাজানো হচ্ছে...", "info");
+        try {
+          var res = await fetch("/api/prepare_chunk", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({text:text, gemini_api_key:"", use_ai:false, chunk_index:1}) });
+          var data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "প্রসেস ব্যর্থ");
+          chapters = (data.chapters||[]).map(function(c){ return {title:c.title, content:c.content, audio:null}; });
+          renderChapters();
+          document.getElementById("step2Card").classList.remove("hidden");
+          document.getElementById("step3Card").classList.remove("hidden");
+          setStatus("step1Status", "✅ " + chapters.length + "টি অধ্যায়/টপিকে সাজানো হয়েছে।", "info");
+          document.getElementById("step2Card").scrollIntoView({ behavior:"smooth" });
+        } catch (err) { setStatus("step1Status", err.message, "err"); }
+        finally { btn.disabled = false; }
+        return;
+      }
+
+      var chunks = splitRawTextForChunks(text, 4200);
+      chapters = []; var warnings = [];
+      stopBtn.classList.remove("hidden");
+      document.getElementById("step2Card").classList.remove("hidden");
+      document.getElementById("step3Card").classList.remove("hidden");
+      try {
+        for (var i=0; i<chunks.length; i++) {
+          if (stopPrepare) break;
+          setStatus("step1Status", "✨ AI দিয়ে লেখা ও দাঁড়ি-কমা সাজানো হচ্ছে... (" + (i+1) + "/" + chunks.length + ")", "info");
+          var r2 = await fetch("/api/prepare_chunk", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({text:chunks[i], gemini_api_key:apiKey, use_ai:true, chunk_index:i+1}) });
+          var d2 = await r2.json();
+          if (!r2.ok) throw new Error(d2.detail || "প্রসেস ব্যর্থ");
+          chapters = chapters.concat((d2.chapters||[]).map(function(c){ return {title:c.title, content:c.content, audio:null}; }));
+          if (d2.warning) warnings.push(d2.warning);
+          renderChapters();
+        }
+        setStatus("step1Status", warnings.length ? ("⚠️ " + warnings[0]) : ("✅ " + chapters.length + "টি অধ্যায় সাজানো হয়েছে!"), warnings.length ? "warn" : "info");
+      } catch (err) { setStatus("step1Status", err.message, "err"); }
+      finally { btn.disabled = false; stopBtn.classList.add("hidden"); }
+    }
+
+    function renderChapters() {
+      var box = document.getElementById("chaptersContainer"); box.innerHTML = "";
+      chapters.forEach(function(ch, idx) {
+        var card = document.createElement("div"); card.className = "chapter-card";
+        var hdr = document.createElement("div"); hdr.className = "chapter-header";
+        var ti = document.createElement("input"); ti.type="text"; ti.style.flex="1"; ti.style.minWidth="180px"; ti.value=ch.title;
+        ti.oninput = function(e){ chapters[idx].title = e.target.value; };
+        var bg = document.createElement("div"); bg.style.cssText = "display:flex;flex-wrap:wrap;gap:8px;";
+        var gBtn = document.createElement("button"); gBtn.className="btn btn-sm"; gBtn.innerText="🎙️ এই অধ্যায়টি অডিও করুন";
+        gBtn.onclick = function(){ generateSingleChapter(idx, gBtn); };
+        var dBtn = document.createElement("button"); dBtn.className="btn btn-danger"; dBtn.innerText="মুছুন";
+        dBtn.onclick = function(){ chapters.splice(idx,1); renderChapters(); };
+        bg.appendChild(gBtn); bg.appendChild(dBtn); hdr.appendChild(ti); hdr.appendChild(bg);
+
+        var ta = document.createElement("textarea"); ta.value=ch.content; ta.style.minHeight="120px";
+        ta.oninput = function(e){ chapters[idx].content = e.target.value; };
+        var st = document.createElement("div"); st.id="chStatus_"+idx; st.className="status-msg";
+        card.appendChild(hdr); card.appendChild(ta); card.appendChild(st);
+
+        if (ch.audio) {
+          var ab = document.createElement("div"); ab.className="chapter-audio-box";
+          var tb = document.createElement("div"); tb.style.cssText="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;";
+          var ls = document.createElement("strong"); ls.innerText="✅ অডিও প্রস্তুত (" + ch.audio.ext + ")"; tb.appendChild(ls);
+          var aw = document.createElement("div"); aw.style.cssText="display:flex;gap:8px;flex-wrap:wrap;";
+          var sb = document.createElement("button"); sb.className="btn btn-video btn-sm"; sb.innerText="🎞️ স্লাইড ও ভিডিও বানান";
+          sb.onclick = function(){ openSlideStudioCustom(ch.title, [{title:ch.title, content:ch.content}], ch.audio.job_id, ch.audio.filename, ch.audio.play_url); };
+          var dl = document.createElement("a"); dl.className="btn btn-success btn-sm"; dl.href=ch.audio.download_url; dl.download=ch.audio.download_name; dl.innerText="⬇️ ডাউনলোড";
+          aw.appendChild(sb); aw.appendChild(dl); tb.appendChild(aw);
+          var au = document.createElement("audio"); au.controls=true; au.src=ch.audio.play_url;
+          ab.appendChild(tb); ab.appendChild(au); card.appendChild(ab);
+        }
+        box.appendChild(card);
+      });
+    }
+
+    async function generateSingleChapter(idx, btn) {
+      var ch = chapters[idx]; if (!ch || !ch.content.trim()) return setStatus("chStatus_"+idx, "টেক্সট নেই।", "err");
+      btn.disabled = true; var old = btn.innerText; btn.innerText = "⏳ তৈরি হচ্ছে...";
+      setStatus("chStatus_"+idx, "অডিও তৈরি হচ্ছে...", "info");
+      try {
+        var res = await fetch("/api/synthesize", {
+          method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({
+            chapters:[{title:ch.title, content:ch.content}], preset_id:selectedPresetId,
+            rate_offset:parseInt(document.getElementById("rateRange").value,10)||0,
+            pitch_offset:parseInt(document.getElementById("pitchRange").value,10)||0,
+            include_titles:document.getElementById("includeTitles").checked,
+            gemini_api_key:getGeminiApiKey(), gemini_tts_model:document.getElementById("geminiTtsModel").value,
+            style_prompt:document.getElementById("stylePromptInput").value
+          })
+        });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "সমস্যা হয়েছে");
+        var oc = data.chapters[0];
+        chapters[idx].audio = { job_id:data.job_id, filename:oc.filename, ext:data.audio_ext, play_url:oc.play_url, download_url:oc.download_url, download_name:oc.download_name };
+        renderChapters();
+      } catch (err) { setStatus("chStatus_"+idx, err.message, "err"); btn.disabled=false; btn.innerText=old; }
+    }
+
+    function addEmptyChapter() { chapters.push({title:"নতুন অধ্যায় "+(chapters.length+1), content:"", audio:null}); renderChapters(); }
+
+    function renderPresets() {
+      var grid = document.getElementById("presetGrid"); grid.innerHTML = "";
+      presets.forEach(function(p) {
+        var card = document.createElement("div");
+        card.className = "preset-card" + (p.id === selectedPresetId ? " active" : "");
+        card.onclick = function(){ selectedPresetId = p.id; renderPresets(); updateEngineUI(); };
+        card.innerHTML = '<span class="cat-tag '+(p.engine==="gemini"?"gemini":"")+'">'+escapeHtml(p.category)+'</span><div class="preset-name">'+escapeHtml(p.name)+'</div><div class="preset-desc">'+escapeHtml(p.desc)+'</div>';
+        grid.appendChild(card);
+      });
+    }
+
+    function updateEngineUI() {
+      var p = presets.find(function(x){ return x.id === selectedPresetId; }); if (!p) return;
+      var isG = p.engine === "gemini";
+      document.getElementById("geminiOptionsBox").classList.toggle("hidden", !isG);
+      document.getElementById("edgeSlidersBox").classList.toggle("hidden", isG);
+      if (isG) document.getElementById("stylePromptInput").value = p.style || "";
+    }
+
+    async function previewVoice() {
+      var btn = document.getElementById("previewBtn"); btn.disabled = true; clearStatus("step3Status");
+      try {
+        var res = await fetch("/api/preview", {
+          method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({
+            preset_id:selectedPresetId, rate_offset:parseInt(document.getElementById("rateRange").value,10)||0,
+            pitch_offset:parseInt(document.getElementById("pitchRange").value,10)||0,
+            gemini_api_key:getGeminiApiKey(), gemini_tts_model:document.getElementById("geminiTtsModel").value,
+            style_prompt:document.getElementById("stylePromptInput").value
+          })
+        });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "প্রিভিউ ব্যর্থ");
+        var au = document.getElementById("previewAudio"); au.src = data.url;
+        document.getElementById("previewPlayerWrap").classList.remove("hidden"); au.play();
+      } catch (err) { setStatus("step3Status", err.message, "err"); }
+      finally { btn.disabled = false; }
+    }
+
+    async function generateAudio() {
+      var valid = chapters.filter(function(c){ return c.content && c.content.trim(); }).map(function(c){ return {title:c.title, content:c.content}; });
+      if (!valid.length) return setStatus("step3Status", "টেক্সট দিন।", "err");
+      var btn = document.getElementById("synthBtn"); btn.disabled = true;
+      setStatus("step3Status", "সব অধ্যায়ের অডিও তৈরি হচ্ছে...", "info");
+      try {
+        var res = await fetch("/api/synthesize", {
+          method:"POST", headers:{"Content-Type":"application/json"},
+          body:JSON.stringify({
+            chapters:valid, preset_id:selectedPresetId,
+            rate_offset:parseInt(document.getElementById("rateRange").value,10)||0,
+            pitch_offset:parseInt(document.getElementById("pitchRange").value,10)||0,
+            include_titles:document.getElementById("includeTitles").checked,
+            gemini_api_key:getGeminiApiKey(), gemini_tts_model:document.getElementById("geminiTtsModel").value,
+            style_prompt:document.getElementById("stylePromptInput").value
+          })
+        });
+        var data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "সমস্যা হয়েছে");
+        renderResults(data, valid);
+        setStatus("step3Status", "✅ সব অধ্যায়ের অডিও তৈরি হয়েছে!", "info");
+        document.getElementById("step4Card").classList.remove("hidden");
+        document.getElementById("step4Card").scrollIntoView({ behavior:"smooth" });
+      } catch (err) { setStatus("step3Status", err.message, "err"); }
+      finally { btn.disabled = false; }
+    }
+
+    function renderResults(data, validChapters) {
+      var c = document.getElementById("audioResults"); c.innerHTML = "";
+      var ext = data.audio_ext || "MP3";
+      var fc = document.createElement("div"); fc.className="audio-result-card"; fc.style.borderColor="var(--accent)";
+      fc.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;"><div><strong>🎧 সম্পূর্ণ অডিওবুক</strong><br><span style="color:var(--muted);font-size:.9rem;">'+escapeHtml(data.preset_name)+' ('+ext+')</span></div><div style="display:flex;gap:8px;flex-wrap:wrap;" id="fullActs"><a class="btn btn-success btn-sm" href="'+data.full_download_url+'" download="'+escapeHtml(data.full_download_name)+'">⬇️ সম্পূর্ণ '+ext+'</a><a class="btn btn-secondary btn-sm" href="'+data.script_download_url+'" download="formatted_script.txt">📄 টেক্সট</a></div></div><audio controls src="'+data.full_play_url+'"></audio>';
+      var fsb = document.createElement("button"); fsb.className="btn btn-video btn-sm"; fsb.innerText="🎞️ স্লাইড ও ভিডিও বানান";
+      fsb.onclick = function(){ openSlideStudioCustom("সম্পূর্ণ অডিওবুক", validChapters, data.job_id, data.full_filename, data.full_play_url); };
+      fc.querySelector("#fullActs").prepend(fsb); c.appendChild(fc);
+
+      data.chapters.forEach(function(ch, idx) {
+        var card = document.createElement("div"); card.className="audio-result-card";
+        card.innerHTML = '<div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;"><strong>অধ্যায় '+ch.index+': '+escapeHtml(ch.title)+'</strong><div style="display:flex;gap:8px;flex-wrap:wrap;" class="chActs"><a class="btn btn-secondary btn-sm" href="'+ch.download_url+'" download="'+escapeHtml(ch.download_name)+'">⬇️ ডাউনলোড</a></div></div><audio controls src="'+ch.play_url+'"></audio>';
+        var sb = document.createElement("button"); sb.className="btn btn-video btn-sm"; sb.innerText="🎞️ স্লাইড ও ভিডিও";
+        sb.onclick = function(){ openSlideStudioCustom(ch.title, [validChapters[idx]], data.job_id, ch.filename, ch.play_url); };
+        card.querySelector(".chActs").prepend(sb); c.appendChild(card);
+      });
+    }
+
+    function buildReadingSlides(list) {
+      var slides = [];
+      list.forEach(function(ch, cIdx) {
+        var title = (ch.title || ("অধ্যায় "+(cIdx+1))).trim();
+        slides.push({ isTitleSlide:true, heading:title, body:list.length>1 ? ("অধ্যায় "+(cIdx+1)) : "অডিওবুক ও স্লাইড প্রেজেন্টেশন" });
+        var sentences = (ch.content||"").trim().split(/(?<=[।\.?!\n])\s+/), curr = "";
+        for (var k=0; k<sentences.length; k++) {
+          var s = sentences[k].trim(); if (!s) continue;
+          if (curr.length + s.length + 1 <= 320) curr = curr ? (curr+" "+s) : s;
+          else {
+            if (curr) slides.push({isTitleSlide:false, heading:title, body:curr});
+            if (s.length > 320) { for (var i=0; i<s.length; i+=300) slides.push({isTitleSlide:false, heading:title, body:s.slice(i,i+300)}); curr=""; }
+            else curr = s;
+          }
+        }
+        if (curr) slides.push({isTitleSlide:false, heading:title, body:curr});
+      });
+      return slides;
+    }
+
+    async function openSlideStudioCustom(label, chList, jobId, audioFile, playUrl) {
+      await document.fonts.ready;
+      studioJobId = jobId; studioAudioFilename = audioFile; studioRawTitle = label;
+      studioRawContent = chList.map(function(c){ return c.content; }).join("\n\n");
+      studioSlides = buildReadingSlides(chList); currentSlideIdx = 0;
+      document.getElementById("studioTargetName").innerText = "— " + label;
+      document.getElementById("step5Card").classList.remove("hidden");
+      document.getElementById("videoResultBox").classList.add("hidden");
+      clearStatus("step5Status");
+      var au = document.getElementById("studioAudio"); au.src = playUrl; au.classList.remove("hidden");
+      au.onloadedmetadata = function(){ computeSlideTimings(au.duration); };
+      drawCurrentSlide();
+      document.getElementById("step5Card").scrollIntoView({ behavior:"smooth" });
+    }
+
+    function computeSlideTimings(totalDur) {
+      if (!totalDur || !isFinite(totalDur) || !studioSlides.length) return [];
+      var w = studioSlides.map(function(s){ return s.isTitleSlide ? 25 : Math.max(40, s.body.length); });
+      var sum = w.reduce(function(a,b){ return a+b; }, 0), cur = 0;
+      slideTimings = w.map(function(x){ var d=(x/sum)*totalDur; var it={start:cur, end:cur+d, duration:d}; cur+=d; return it; });
+      if (slideTimings.length) slideTimings[slideTimings.length-1].end = totalDur + 1;
+      return slideTimings;
+    }
+
+    function wrapCanvasLines(ctx, text, maxW) {
+      var paras = (text||"").split(/\n+/), lines = [];
+      for (var p=0; p<paras.length; p++) {
+        var words = paras[p].trim().split(/\s+/), line = "";
+        for (var i=0; i<words.length; i++) {
+          var w = words[i]; if (!w) continue;
+          if (ctx.measureText(w).width > maxW) {
+            if (line) { lines.push(line); line=""; }
+            var ck=""; for (var c=0; c<w.length; c++) { if (ctx.measureText(ck+w[c]).width>maxW && ck) { lines.push(ck); ck=w[c]; } else ck+=w[c]; }
+            line = ck; continue;
+          }
+          var t = line ? (line+" "+w) : w;
+          if (ctx.measureText(t).width > maxW && line) { lines.push(line); line=w; } else line = t;
+        }
+        if (line) lines.push(line); lines.push("");
+      }
+      while (lines.length && lines[lines.length-1]==="") lines.pop();
+      return lines;
+    }
+
+    function fitSingleLine(ctx, text, maxW) {
+      var s = (text||"").trim();
+      if (ctx.measureText(s).width <= maxW) return s;
+      while (s.length > 3 && ctx.measureText(s+"...").width > maxW) s = s.slice(0,-1);
+      return s + "...";
+    }
+
+    function renderSlideToCanvas(canvas, slide, index, total, themeId) {
+      var ctx = canvas.getContext("2d"), W=1280, H=720; canvas.width=W; canvas.height=H;
+      var themes = {
+        history_gold: {bg1:"#0f172a",bg2:"#1e1b2e",accent:"#f59e0b",title:"#fef3c7",text:"#f8fafc",muted:"#94a3b8",card:"rgba(255,255,255,.04)"},
+        philosophy_indigo: {bg1:"#090d1f",bg2:"#1e1b4b",accent:"#38bdf8",title:"#e0f2fe",text:"#f1f5f9",muted:"#94a3b8",card:"rgba(56,189,248,.05)"},
+        textbook_light: {bg1:"#f8fafc",bg2:"#e2e8f0",accent:"#2563eb",title:"#0f172a",text:"#1e293b",muted:"#475569",card:"rgba(255,255,255,.85)"}
+      };
+      var th = themes[themeId] || themes.history_gold;
+      var grad = ctx.createLinearGradient(0,0,W,H); grad.addColorStop(0,th.bg1); grad.addColorStop(1,th.bg2);
+      ctx.fillStyle=grad; ctx.fillRect(0,0,W,H);
+      ctx.fillStyle=th.card; ctx.beginPath(); ctx.roundRect(56,52,W-112,H-120,24); ctx.fill();
+      ctx.strokeStyle=th.accent; ctx.globalAlpha=.28; ctx.lineWidth=2; ctx.stroke(); ctx.globalAlpha=1;
+      ctx.fillStyle=th.accent; ctx.fillRect(56,52,W-112,8);
+
+      ctx.save(); ctx.beginPath(); ctx.roundRect(72,68,W-144,H-152,16); ctx.clip();
+      if (slide.isTitleSlide) {
+        ctx.textAlign="center"; ctx.fillStyle=th.accent; ctx.font="700 28px 'Hind Siliguri',sans-serif";
+        ctx.fillText(fitSingleLine(ctx, slide.body||"অডিওবুক উপস্থাপনা", W-200), W/2, 200);
+        ctx.fillStyle=th.title; var tf=52, tl=[];
+        while (tf>=26) { ctx.font="700 "+tf+"px 'Hind Siliguri',sans-serif"; tl=wrapCanvasLines(ctx,slide.heading,W-220); if(tl.length*(tf*1.35)<=340) break; tf-=4; }
+        var y=290; tl.forEach(function(l){ ctx.fillText(l,W/2,y); y+=tf*1.35; });
+      } else {
+        ctx.textAlign="left"; ctx.fillStyle=th.accent; ctx.font="700 25px 'Hind Siliguri',sans-serif";
+        ctx.fillText(fitSingleLine(ctx, slide.heading, W-192), 96, 118);
+        ctx.fillStyle=th.text; var fs=34, lines=[];
+        while (fs>=16) {
+          ctx.font="500 "+fs+"px 'Hind Siliguri',sans-serif"; lines=wrapCanvasLines(ctx,slide.body,W-192);
+          var tot=0; for(var j=0;j<lines.length;j++) tot+=(lines[j]===""?fs*.6:fs*1.48);
+          if (tot<=445) break; fs-=2;
+        }
+        var lh=fs*1.48, y2=178;
+        lines.forEach(function(l){ if(l==="") y2+=fs*.6; else { ctx.fillText(l,96,y2); y2+=lh; } });
+      }
+      ctx.restore();
+
+      ctx.textAlign="right"; ctx.fillStyle=th.muted; ctx.font="600 22px 'Hind Siliguri',sans-serif";
+      ctx.fillText("স্লাইড "+(index+1)+" / "+total, W-70, H-28);
+      ctx.fillStyle=th.accent; ctx.fillRect(56, H-16, ((index+1)/total)*(W-112), 6);
+    }
+
+    function drawCurrentSlide() {
+      if (!studioSlides.length) return;
+      renderSlideToCanvas(document.getElementById("slideCanvas"), studioSlides[currentSlideIdx], currentSlideIdx, studioSlides.length, document.getElementById("slideThemeSelect").value);
+      document.getElementById("slideCounter").innerText = "স্লাইড " + (currentSlideIdx+1) + " / " + studioSlides.length;
+    }
+    function prevSlide() { if (currentSlideIdx>0) { currentSlideIdx--; drawCurrentSlide(); } }
+    function nextSlide() { if (currentSlideIdx<studioSlides.length-1) { currentSlideIdx++; drawCurrentSlide(); } }
+    function toggleSlideShowPlay() {
+      var au = document.getElementById("studioAudio");
+      if (au.paused) { if (!slideTimings.length && isFinite(au.duration)) computeSlideTimings(au.duration); au.play(); } else au.pause();
+    }
+
+    async function convertToAiBulletSlides() {
+      var apiKey = getGeminiApiKey(); if (!apiKey) return setStatus("step5Status", "Gemini API Key দিন।", "err");
+      var btn = document.getElementById("aiBulletBtn"); btn.disabled = true;
+      setStatus("step5Status", "✨ AI বুলেট-পয়েন্ট স্লাইড বানানো হচ্ছে...", "info");
+      try {
+        var res = await fetch("/api/make_summary_slides", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({title:studioRawTitle, content:studioRawContent, gemini_api_key:apiKey}) });
+        var data = await res.json(); if (!res.ok) throw new Error(data.detail || "ব্যর্থ");
+        var aiSlides = [{isTitleSlide:true, heading:studioRawTitle, body:"সারসংক্ষেপ ও মূল পয়েন্ট"}];
+        data.slides.forEach(function(s){ aiSlides.push({isTitleSlide:false, heading:s.title, body:s.content}); });
+        studioSlides = aiSlides; currentSlideIdx = 0;
+        var au = document.getElementById("studioAudio"); if (isFinite(au.duration)) computeSlideTimings(au.duration);
+        drawCurrentSlide(); setStatus("step5Status", "✅ " + studioSlides.length + "টি AI স্লাইড তৈরি হয়েছে!", "info");
+      } catch (err) { setStatus("step5Status", err.message, "err"); }
+      finally { btn.disabled = false; }
+    }
+
+    async function exportMp4Video() {
+      if (!studioSlides.length || !studioJobId) return;
+      var btn = document.getElementById("makeVideoBtn"); btn.disabled = true;
+      setStatus("step5Status", "🎬 HD MP4 ভিডিও তৈরি হচ্ছে... (১০-৩০ সেকেন্ড সময় লাগবে)", "info");
+      await document.fonts.ready;
+      var au = document.getElementById("studioAudio");
+      if (!isFinite(au.duration) || au.duration <= 0) await new Promise(function(r){ au.addEventListener("loadedmetadata", r, {once:true}); au.load(); });
+      var timings = computeSlideTimings(au.duration || (studioSlides.length*6));
+      var theme = document.getElementById("slideThemeSelect").value, off = document.createElement("canvas");
+      var payload = studioSlides.map(function(sl, i){ renderSlideToCanvas(off, sl, i, studioSlides.length, theme); return {image_base64:off.toDataURL("image/png"), duration:timings[i]?timings[i].duration:5}; });
+      try {
+        var res = await fetch("/api/make_video", { method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({job_id:studioJobId, audio_filename:studioAudioFilename, slides:payload}) });
+        var data = await res.json();
+        if (res.status === 501) { setStatus("step5Status", "⚠️ ব্রাউজার থেকে ভিডিও রেকর্ড হচ্ছে...", "warn"); await recordFallback(au, timings); return; }
+        if (!res.ok) throw new Error(data.detail || "ভিডিও ব্যর্থ");
+        var box = document.getElementById("videoResultBox"); box.classList.remove("hidden");
+        box.innerHTML = '<div class="audio-result-card" style="border-color:var(--success);"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;"><strong>🎉 HD MP4 ভিডিও প্রস্তুত!</strong><a class="btn btn-success btn-sm" href="'+data.download_url+'" download="'+escapeHtml(data.download_name)+'">⬇️ MP4 ডাউনলোড</a></div><video controls src="'+data.play_url+'"></video></div>';
+        setStatus("step5Status", "✅ HD MP4 ভিডিও সফলভাবে তৈরি হয়েছে!", "info");
+      } catch (err) { setStatus("step5Status", err.message, "err"); }
+      finally { btn.disabled = false; }
+    }
+
+    async function recordFallback(audioEl, timings) {
+      var stream = document.getElementById("slideCanvas").captureStream(2), ctxA = new (window.AudioContext||window.webkitAudioContext)();
+      var buf = await ctxA.decodeAudioData(await (await fetch(audioEl.src)).arrayBuffer()), src = ctxA.createBufferSource(); src.buffer = buf;
+      var dest = ctxA.createMediaStreamDestination(); src.connect(dest);
+      var mime = MediaRecorder.isTypeSupported("video/mp4") ? "video/mp4" : "video/webm";
+      var rec = new MediaRecorder(new MediaStream([].concat(stream.getVideoTracks(), dest.stream.getAudioTracks())), {mimeType:mime}), chunks = [];
+      rec.ondataavailable = function(e){ if(e.data.size) chunks.push(e.data); };
+      var done = new Promise(function(r){ rec.onstop = r; }); rec.start(); src.start();
+      var t0 = performance.now(), tm = setInterval(function(){ var el=(performance.now()-t0)/1000; for(var i=0;i<timings.length;i++){ if(el>=timings[i].start && el<timings[i].end){ currentSlideIdx=i; drawCurrentSlide(); break; } } }, 400);
+      src.onended = function(){ clearInterval(tm); rec.stop(); ctxA.close(); }; await done;
+      var url = URL.createObjectURL(new Blob(chunks,{type:mime})), ext = mime.indexOf("mp4")!==-1?"mp4":"webm";
+      var box = document.getElementById("videoResultBox"); box.classList.remove("hidden");
+      box.innerHTML = '<div class="audio-result-card" style="border-color:var(--success);"><div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:10px;"><strong>🎉 ভিডিও প্রস্তুত!</strong><a class="btn btn-success btn-sm" href="'+url+'" download="audiobook_video.'+ext+'">⬇️ ডাউনলোড ('+ext.toUpperCase()+')</a></div><video controls src="'+url+'"></video></div>';
+      setStatus("step5Status", "✅ ভিডিও তৈরি হয়েছে!", "info");
+    }
+  </script>
+</body>
+</html>

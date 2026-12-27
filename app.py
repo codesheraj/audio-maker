@@ -1,3 +1,4 @@
+import os
 import re
 import json
 import time
@@ -11,11 +12,17 @@ from pathlib import Path
 from typing import List, Optional
 
 import edge_tts
-from fastapi import FastAPI, File, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse, HTMLResponse
 from pydantic import BaseModel
 from pypdf import PdfReader
 from docx import Document
+
+try:
+    import fitz  # PyMuPDF
+    HAS_PYMUPDF = True
+except ImportError:
+    HAS_PYMUPDF = False
 
 app = FastAPI(title="Bangla & English Smart Audio Studio")
 
@@ -27,7 +34,6 @@ AUDIO_DIR.mkdir(exist_ok=True)
 # Voice Models / Personas
 # ----------------------------
 VOICE_PRESETS = [
-    # --- Google Gemini 3.8 TTS Voices (Cruz, Jett, Riko, Charon) ---
     {
         "id": "gemini_cruz",
         "engine": "gemini",
@@ -76,8 +82,6 @@ VOICE_PRESETS = [
         "pitch": 0,
         "sample": "বিজ্ঞান ও ইতিহাসের নির্ভরযোগ্য তথ্য বিশ্লেষণ করলে দেখা যায়, প্রতিটি পরিবর্তনের পেছনে রয়েছে সুস্পষ্ট কারণ।"
     },
-
-    # --- Free Edge Neural Voices (No API Key Needed) ---
     {
         "id": "history_bn_male",
         "engine": "edge",
@@ -162,6 +166,7 @@ class PrepareRequest(BaseModel):
     text: str
     gemini_api_key: Optional[str] = ""
     use_ai: bool = False
+    chunk_index: int = 1
 
 
 class ChapterItem(BaseModel):
@@ -320,61 +325,84 @@ def split_into_chapters_offline(formatted_text: str) -> List[dict]:
     return chapters
 
 
-def prepare_with_gemini(raw_text: str, api_key: str) -> List[dict]:
-    cleaned_pre = clean_pdf_and_punctuate_offline(raw_text)
-    max_input_chars = 28000
-    segments = [cleaned_pre[i:i + max_input_chars] for i in range(0, len(cleaned_pre), max_input_chars)]
+def parse_chapters_from_ai_text(ai_text: str, default_title: str) -> List[dict]:
+    pattern = re.compile(r"===\s*CHAPTER\s*:\s*(.+?)\s*===", re.IGNORECASE)
+    matches = list(pattern.finditer(ai_text))
+    if not matches:
+        cleaned = ai_text.strip()
+        return [{"title": default_title, "content": cleaned}] if cleaned else []
 
-    all_chapters = []
+    chapters = []
+    pre = ai_text[:matches[0].start()].strip()
+    if pre:
+        chapters.append({"title": default_title, "content": pre})
+
+    for i, m in enumerate(matches):
+        title = m.group(1).strip() or default_title
+        start = m.end()
+        end = matches[i + 1].start() if i + 1 < len(matches) else len(ai_text)
+        body = ai_text[start:end].strip()
+        if body:
+            chapters.append({"title": title, "content": body})
+    return chapters
+
+
+def prepare_chunk_with_gemini(raw_chunk: str, api_key: str, chunk_index: int) -> List[dict]:
     endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={api_key.strip()}"
 
-    for seg in segments:
-        prompt = f"""You are an expert Bengali & English audiobook editor.
-Take the following raw/PDF text and:
-1. Fix broken lines, OCR/PDF spacing glitches, and stray symbols without losing meaning or facts.
-2. Add natural, accurate punctuation (দাঁড়ি '।', কমা ',', প্রশ্নবোধক '?', সেমিকোলন ';', or English '.', ',') so that when a Text-to-Speech voice reads it aloud, the pauses and rhythm sound smooth and human-like.
-3. Organize all the content logically into Chapters or Topics (অধ্যায় বা টপিক আকারে). Give each chapter a clear, meaningful title in the same language as the text.
+    prompt = f"""You are an expert Bengali & English audiobook editor.
+Clean and prepare the following text for natural Text-to-Speech narration:
+1. Repair broken PDF/OCR spelling or missing vowel signs (e.g. broken Bengali words like "রপোবলিক" -> "রিপাবলিক", "সরদোর ফজলুলি করম" -> "সরদার ফজলুল করিম", "ভূ মিকা" -> "ভূমিকা") accurately based on context without skipping or summarizing the content.
+2. Remove stray page numbers, header/footer artifacts, and weird OCR symbols.
+3. Add smooth, accurate punctuation (দাঁড়ি '।', কমা ',', প্রশ্নবোধক '?', সেমিকোলন ';', or English '.', ',') so it sounds natural and pleasant when read aloud.
+4. Organize the text into clear Chapters/Topics using this exact marker format before each section:
+===CHAPTER: শিরোনাম বা টপিকের নাম===
 
-Return ONLY valid JSON matching this schema:
-{{
-  "chapters": [
-    {{
-      "title": "Chapter or Topic Title",
-      "content": "Well-punctuated, clean text ready to be spoken aloud..."
-    }}
-  ]
-}}
+Do NOT return JSON or markdown code blocks. Return ONLY the formatted sections with the ===CHAPTER: ...=== markers.
 
 TEXT:
-{seg}
+{raw_chunk}
 """
-        payload = {
-            "contents": [{"parts": [{"text": prompt}]}],
-            "generationConfig": {
-                "temperature": 0.3,
-                "responseMimeType": "application/json"
-            }
+    payload = {
+        "contents": [{"parts": [{"text": prompt}]}],
+        "generationConfig": {
+            "temperature": 0.2,
+            "maxOutputTokens": 8192
         }
-        req = urllib.request.Request(
-            endpoint,
-            data=json.dumps(payload).encode("utf-8"),
-            headers={"Content-Type": "application/json"},
-            method="POST"
-        )
-        with urllib.request.urlopen(req, timeout=90) as resp:
-            result = json.loads(resp.read().decode("utf-8"))
+    }
 
-        raw_json_text = result["candidates"][0]["content"]["parts"][0]["text"]
-        parsed = json.loads(raw_json_text)
-        for ch in parsed.get("chapters", []):
-            title = str(ch.get("title", "")).strip()
-            content = str(ch.get("content", "")).strip()
-            if content:
-                all_chapters.append({"title": title or "অধ্যায়", "content": content})
+    last_err = None
+    for attempt in range(2):
+        try:
+            req = urllib.request.Request(
+                endpoint,
+                data=json.dumps(payload).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST"
+            )
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                result = json.loads(resp.read().decode("utf-8"))
+            ai_text = result["candidates"][0]["content"]["parts"][0]["text"]
+            default_title = f"অংশ {chunk_index}" if is_mostly_bengali(raw_chunk) else f"Section {chunk_index}"
+            chapters = parse_chapters_from_ai_text(ai_text, default_title)
+            if chapters:
+                return chapters
+            raise ValueError("Empty formatted output from Gemini.")
+        except urllib.error.HTTPError as e:
+            err_body = e.read().decode("utf-8", errors="replace")
+            last_err = f"HTTP {e.code}: {err_body[:300]}"
+            if e.code in (500, 502, 503, 504) and attempt == 0:
+                time.sleep(2.5)
+                continue
+            break
+        except Exception as e:
+            last_err = str(e)
+            if attempt == 0:
+                time.sleep(2)
+                continue
+            break
 
-    if not all_chapters:
-        raise ValueError("Gemini returned no chapters.")
-    return all_chapters
+    raise RuntimeError(last_err or "Unknown Gemini API error")
 
 
 # ----------------------------
@@ -532,7 +560,6 @@ def _call_gemini_with_retry_and_fallback(chunk: str, voice_name: str, style_prom
                 err_body = e.read().decode("utf-8", errors="replace")
                 last_error = f"HTTP {e.code} ({model_id}): {err_body}"
                 if e.code == 429:
-                    # Quota exhausted for this model -> switch immediately to alternate model
                     break
                 elif e.code in (500, 502, 503, 504) and attempt < len(wait_times):
                     time.sleep(wait_times[attempt])
@@ -585,21 +612,46 @@ async def get_voices():
 
 
 @app.post("/api/extract")
-async def extract_file(file: UploadFile = File(...)):
+async def extract_file(
+    file: UploadFile = File(...),
+    start_page: Optional[int] = Form(None),
+    end_page: Optional[int] = Form(None)
+):
     filename = (file.filename or "").lower()
     raw_bytes = await file.read()
     if not raw_bytes:
         raise HTTPException(status_code=400, detail="ফাইলটি খালি।")
 
+    total_pages = 0
+    extracted_pages = 0
+
     try:
         if filename.endswith(".pdf"):
-            reader = PdfReader(BytesIO(raw_bytes))
-            pages_text = []
-            for page in reader.pages:
-                extracted = page.extract_text() or ""
-                if extracted.strip():
-                    pages_text.append(extracted)
-            text = "\n\n".join(pages_text)
+            if HAS_PYMUPDF:
+                doc = fitz.open(stream=raw_bytes, filetype="pdf")
+                total_pages = len(doc)
+                s_idx = max(0, (start_page - 1) if start_page and start_page >= 1 else 0)
+                e_idx = min(total_pages, end_page if end_page and end_page >= 1 else total_pages)
+                pages_text = []
+                for idx in range(s_idx, e_idx):
+                    txt = doc[idx].get_text("text") or ""
+                    if txt.strip():
+                        extracted_pages += 1
+                        pages_text.append(txt.strip())
+                text = "\n\n".join(pages_text)
+                doc.close()
+            else:
+                reader = PdfReader(BytesIO(raw_bytes))
+                total_pages = len(reader.pages)
+                s_idx = max(0, (start_page - 1) if start_page and start_page >= 1 else 0)
+                e_idx = min(total_pages, end_page if end_page and end_page >= 1 else total_pages)
+                pages_text = []
+                for idx in range(s_idx, e_idx):
+                    extracted = reader.pages[idx].extract_text() or ""
+                    if extracted.strip():
+                        extracted_pages += 1
+                        pages_text.append(extracted.strip())
+                text = "\n\n".join(pages_text)
         elif filename.endswith(".docx"):
             doc = Document(BytesIO(raw_bytes))
             text = "\n\n".join(p.text for p in doc.paragraphs if p.text.strip())
@@ -615,31 +667,129 @@ async def extract_file(file: UploadFile = File(...)):
     if not text.strip():
         raise HTTPException(
             status_code=400,
-            detail="ফাইল থেকে কোনো লেখা পাওয়া যায়নি। (স্ক্যান করা ছবি-ভিত্তিক PDF হলে টেক্সট কপি করে পেস্ট করুন।)"
+            detail="ফাইল থেকে কোনো লেখা পাওয়া যায়নি। PDF-টি স্ক্যান করা ছবি হলে নিচে Gemini AI OCR অপশন ব্যবহার করুন।"
         )
 
-    return {"text": text, "filename": file.filename}
+    return {
+        "text": text,
+        "filename": file.filename,
+        "total_pages": total_pages,
+        "extracted_pages": extracted_pages,
+        "char_count": len(text)
+    }
+
+
+@app.post("/api/extract_ai_ocr")
+async def extract_pdf_with_gemini_ocr(
+    file: UploadFile = File(...),
+    gemini_api_key: str = Form(...),
+    start_page: int = Form(1),
+    end_page: int = Form(10)
+):
+    if not gemini_api_key or not gemini_api_key.strip():
+        raise HTTPException(status_code=400, detail="AI OCR-এর জন্য Gemini API Key দিতে হবে।")
+    if not HAS_PYMUPDF:
+        raise HTTPException(status_code=500, detail="সার্ভারে PyMuPDF (fitz) ইনস্টল নেই।")
+
+    filename = (file.filename or "").lower()
+    if not filename.endswith(".pdf"):
+        raise HTTPException(status_code=400, detail="AI OCR শুধুমাত্র PDF ফাইলের জন্য।")
+
+    raw_bytes = await file.read()
+    try:
+        src_doc = fitz.open(stream=raw_bytes, filetype="pdf")
+        total_pages = len(src_doc)
+        s_idx = max(0, start_page - 1)
+        e_idx = min(total_pages, end_page)
+        if e_idx <= s_idx:
+            raise HTTPException(status_code=400, detail="সঠিক পেজ নম্বর দিন (যেমন শুরু: 1, শেষ: 10)।")
+        if (e_idx - s_idx) > 12:
+            e_idx = s_idx + 12
+
+        mini_doc = fitz.open()
+        mini_doc.insert_pdf(src_doc, from_page=s_idx, to_page=e_idx - 1)
+        mini_bytes = mini_doc.tobytes()
+        mini_doc.close()
+        src_doc.close()
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"PDF পেজ কাটতে সমস্যা হয়েছে: {str(e)}")
+
+    endpoint = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key={gemini_api_key.strip()}"
+    payload = {
+        "contents": [{
+            "role": "user",
+            "parts": [
+                {
+                    "inlineData": {
+                        "mimeType": "application/pdf",
+                        "data": base64.b64encode(mini_bytes).decode("utf-8")
+                    }
+                },
+                {
+                    "text": (
+                        "Read all these PDF pages carefully and extract ALL body text in clean, accurate Unicode Bengali (or English if English). "
+                        "Fix any broken OCR characters, ignore watermarks, page numbers, and repeated headers/footers. "
+                        "Keep natural paragraphs with proper দাঁড়ি (।), কমা (,), and punctuation so it sounds great as an audiobook. "
+                        "Return ONLY the extracted text."
+                    )
+                }
+            ]
+        }],
+        "generationConfig": {"temperature": 0.1, "maxOutputTokens": 8192}
+    }
+
+    try:
+        req = urllib.request.Request(
+            endpoint,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST"
+        )
+        with urllib.request.urlopen(req, timeout=90) as resp:
+            result = json.loads(resp.read().decode("utf-8"))
+        extracted_text = result["candidates"][0]["content"]["parts"][0]["text"].strip()
+    except urllib.error.HTTPError as e:
+        err_body = e.read().decode("utf-8", errors="replace")
+        raise HTTPException(status_code=500, detail=f"Gemini OCR Error ({e.code}): {err_body[:400]}")
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"Gemini OCR Error: {str(e)}")
+
+    return {
+        "text": extracted_text,
+        "total_pages": total_pages,
+        "processed_from": s_idx + 1,
+        "processed_to": e_idx
+    }
+
+
+@app.post("/api/prepare_chunk")
+async def prepare_text_chunk(req: PrepareRequest):
+    if not req.text or not req.text.strip():
+        raise HTTPException(status_code=400, detail="টেক্সট খালি।")
+
+    if req.use_ai and req.gemini_api_key and req.gemini_api_key.strip():
+        try:
+            chapters = prepare_chunk_with_gemini(req.text, req.gemini_api_key, req.chunk_index)
+            return {"chapters": chapters, "mode": "gemini-ai", "warning": ""}
+        except Exception as e:
+            cleaned = clean_pdf_and_punctuate_offline(req.text)
+            chapters = split_into_chapters_offline(cleaned)
+            return {
+                "chapters": chapters,
+                "mode": "built-in",
+                "warning": f"অংশ {req.chunk_index}-এ Gemini AI সমস্যা ({str(e)[:120]}), তাই বিল্ট-ইন ফরম্যাটার ব্যবহার হয়েছে।"
+            }
+
+    cleaned = clean_pdf_and_punctuate_offline(req.text)
+    chapters = split_into_chapters_offline(cleaned)
+    return {"chapters": chapters, "mode": "built-in", "warning": ""}
 
 
 @app.post("/api/prepare")
 async def prepare_text(req: PrepareRequest):
-    if not req.text or not req.text.strip():
-        raise HTTPException(status_code=400, detail="অনুগ্রহ করে কিছু টেক্সট দিন বা ফাইল আপলোড করুন।")
-
-    used_mode = "built-in"
-    warning = ""
-
-    if req.use_ai and req.gemini_api_key and req.gemini_api_key.strip():
-        try:
-            chapters = prepare_with_gemini(req.text, req.gemini_api_key)
-            used_mode = "gemini-ai"
-            return {"chapters": chapters, "mode": used_mode, "warning": warning}
-        except Exception as e:
-            warning = f"Gemini AI কানেক্ট করা যায়নি ({str(e)}), তাই বিল্ট-ইন স্মার্ট ফরম্যাটার ব্যবহার করা হয়েছে।"
-
-    cleaned = clean_pdf_and_punctuate_offline(req.text)
-    chapters = split_into_chapters_offline(cleaned)
-    return {"chapters": chapters, "mode": used_mode, "warning": warning}
+    return await prepare_text_chunk(req)
 
 
 @app.post("/api/preview")
@@ -856,7 +1006,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
       margin-bottom: 14px;
     }
     .upload-zone:hover { border-color: var(--accent); background: rgba(56, 189, 248, 0.06); }
-    textarea, input[type="text"], input[type="password"], select {
+    textarea, input[type="text"], input[type="password"], input[type="number"], select {
       width: 100%;
       background: #0f172a;
       color: var(--text);
@@ -976,20 +1126,40 @@ HTML_PAGE = r"""<!DOCTYPE html>
         <strong>ফাইল আপলোড করতে এখানে ক্লিক করুন</strong> (.pdf, .docx, .txt)<br>
         <span style="color: var(--muted); font-size: 0.9rem;" id="fileStatus">অথবা নিচের বক্সে সরাসরি আপনার লেখা পেস্ট করুন</span>
       </div>
+
+      <!-- Optional Page Range / AI OCR for Scanned or Broken Bengali PDFs -->
+      <div id="pdfToolsBox" class="ai-box hidden" style="margin-bottom: 12px;">
+        <div style="font-weight:700; margin-bottom:6px;">📄 বড় বা ভাঙা বাংলা PDF? নির্দিষ্ট পেজ থেকে AI OCR দিয়ে একদম শুদ্ধ টেক্সট তুলুন:</div>
+        <div style="display:flex; flex-wrap:wrap; gap:10px; align-items:center;">
+          <div style="width:120px;">
+            <label style="font-size:0.85rem; color:var(--muted);">শুরু পেজ</label>
+            <input type="number" id="ocrStartPage" value="1" min="1" />
+          </div>
+          <div style="width:120px;">
+            <label style="font-size:0.85rem; color:var(--muted);">শেষ পেজ (সর্বোচ্চ ১২টি)</label>
+            <input type="number" id="ocrEndPage" value="10" min="1" />
+          </div>
+          <div style="flex:1; min-width:220px; padding-top:20px;">
+            <button class="btn btn-secondary btn-sm" id="aiOcrBtn" onclick="extractWithAiOcr()">📷 AI দিয়ে এই পেজগুলোর নির্ভুল বাংলা তুলুন</button>
+          </div>
+        </div>
+      </div>
+
       <textarea id="rawText" placeholder="এখানে আপনার লেখা পেস্ট করুন অথবা উপরে ফাইল আপলোড করুন..."></textarea>
 
       <div class="ai-box">
         <label style="display:flex; align-items:center; gap:8px; cursor:pointer; font-weight:600;">
           <input type="checkbox" id="useAiCheck" onchange="toggleAiInput()" />
-          AI দিয়ে আরও সুন্দর করে দাঁড়ি-কমা ও অধ্যায় সাজাতে চাই (Gemini API Key লাগবে)
+          AI দিয়ে ভাঙা বাংলা বানান ঠিক করা, দাঁড়ি-কমা ও অধ্যায় সাজাতে চাই (Gemini API Key লাগবে)
         </label>
         <div id="aiKeyWrap" class="hidden" style="margin-top:10px;">
-          <input type="password" id="geminiKey" placeholder="আপনার Google Gemini API Key দিন (না দিলে বিল্ট-ইন স্মার্ট প্রসেসর কাজ করবে)" oninput="syncApiKey(this.value)" />
+          <input type="password" id="geminiKey" placeholder="আপনার Google Gemini API Key দিন" oninput="syncApiKey(this.value)" />
         </div>
       </div>
 
       <div class="row">
         <button class="btn" id="prepareBtn" onclick="prepareText()">✨ লেখা সাজান ও অধ্যায় তৈরি করুন</button>
+        <button class="btn btn-danger hidden" id="stopPrepareBtn" onclick="stopPrepare = true">⏹️ থামান</button>
       </div>
       <div id="step1Status" class="status-msg"></div>
     </section>
@@ -997,7 +1167,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     <!-- STEP 2 -->
     <section class="step-card hidden" id="step2Card">
       <h2 class="step-title"><span class="badge">২</span> সাজানো লেখা ও অধ্যায়সমূহ (প্রয়োজনে আলাদাভাবে অডিও বানান বা এডিট করুন)</h2>
-      <p style="color:var(--muted); margin-top:-6px; font-size:0.92rem;">বড় বইয়ের ক্ষেত্রে নিচের ৩ নম্বর ধাপে ভয়েস বাছাই করে প্রতিটি অধ্যায়ের নিচে থাকা <strong>"🎙️ এই অধ্যায়টি অডিও করুন"</strong> বাটন দিয়ে একে একে অডিও বানানো সবচেয়ে নিরাপদ।</p>
+      <p style="color:var(--muted); margin-top:-6px; font-size:0.92rem;">বড় বইয়ের ক্ষেত্রে নিচের ৩ নম্বর ধাপে ভয়েস বাছাই করে প্রতিটি অধ্যায়ের পাশে থাকা <strong>"🎙️ এই অধ্যায়টি অডিও করুন"</strong> বাটন দিয়ে একে একে অডিও বানানো সবচেয়ে নিরাপদ।</p>
       <div id="chaptersContainer"></div>
       <div class="row">
         <button class="btn btn-secondary" onclick="addEmptyChapter()">+ নতুন অধ্যায় যোগ করুন</button>
@@ -1068,6 +1238,8 @@ HTML_PAGE = r"""<!DOCTYPE html>
     let presets = [];
     let selectedPresetId = "gemini_cruz";
     let chapters = [];
+    let uploadedFileObj = null;
+    let stopPrepare = false;
 
     window.addEventListener("DOMContentLoaded", async () => {
       const savedKey = localStorage.getItem("gemini_api_key") || "";
@@ -1109,6 +1281,7 @@ HTML_PAGE = r"""<!DOCTYPE html>
     async function handleFileUpload(e) {
       const file = e.target.files[0];
       if (!file) return;
+      uploadedFileObj = file;
       document.getElementById("fileStatus").innerText = "ফাইল পড়া হচ্ছে: " + file.name + "...";
       clearStatus("step1Status");
 
@@ -1119,12 +1292,93 @@ HTML_PAGE = r"""<!DOCTYPE html>
         const res = await fetch("/api/extract", { method: "POST", body: formData });
         const data = await res.json();
         if (!res.ok) throw new Error(data.detail || "ফাইল পড়তে ব্যর্থ");
+
         document.getElementById("rawText").value = data.text;
-        document.getElementById("fileStatus").innerText = "✅ লোড হয়েছে: " + file.name;
+        let info = `✅ লোড হয়েছে: ${file.name} (মোট ${data.char_count} অক্ষর)`;
+        if (data.total_pages > 0) {
+          info = `✅ লোড হয়েছে: ${file.name} — মোট ${data.total_pages} পেজের মধ্যে ${data.extracted_pages} পেজ থেকে লেখা পাওয়া গেছে (${data.char_count} অক্ষর)`;
+          document.getElementById("pdfToolsBox").classList.remove("hidden");
+        } else {
+          document.getElementById("pdfToolsBox").classList.add("hidden");
+        }
+        document.getElementById("fileStatus").innerText = info;
+
+        if (data.total_pages > 0 && data.extracted_pages < data.total_pages) {
+          setStatus("step1Status", `⚠️ মোট ${data.total_pages} পেজের মধ্যে ${data.total_pages - data.extracted_pages}টি পেজে লেখা ছিল না (সম্ভবত স্ক্যান করা ছবি)। চাইলে উপরের "📷 AI দিয়ে এই পেজগুলোর নির্ভুল বাংলা তুলুন" বাটন ব্যবহার করতে পারেন।`, "warn");
+        }
       } catch (err) {
         document.getElementById("fileStatus").innerText = "❌ সমস্যা হয়েছে";
+        if (file.name.toLowerCase().endsWith(".pdf")) {
+          document.getElementById("pdfToolsBox").classList.remove("hidden");
+        }
         setStatus("step1Status", err.message, "err");
       }
+    }
+
+    async function extractWithAiOcr() {
+      if (!uploadedFileObj) {
+        setStatus("step1Status", "প্রথমে একটি PDF ফাইল আপলোড করুন।", "err");
+        return;
+      }
+      const apiKey = document.getElementById("geminiKey").value.trim() || document.getElementById("geminiKeyStep3").value.trim();
+      if (!apiKey) {
+        document.getElementById("useAiCheck").checked = true;
+        toggleAiInput();
+        setStatus("step1Status", "AI OCR ব্যবহার করতে নিচের বক্সে আপনার Gemini API Key দিন।", "err");
+        return;
+      }
+
+      const startPage = parseInt(document.getElementById("ocrStartPage").value, 10) || 1;
+      const endPage = parseInt(document.getElementById("ocrEndPage").value, 10) || (startPage + 9);
+
+      const btn = document.getElementById("aiOcrBtn");
+      btn.disabled = true;
+      setStatus("step1Status", `🔍 পেজ ${startPage} থেকে ${endPage} পর্যন্ত Gemini AI সরাসরি ছবি/PDF দেখে শুদ্ধ বাংলা তুলছে...`, "info");
+
+      const formData = new FormData();
+      formData.append("file", uploadedFileObj);
+      formData.append("gemini_api_key", apiKey);
+      formData.append("start_page", startPage);
+      formData.append("end_page", endPage);
+
+      try {
+        const res = await fetch("/api/extract_ai_ocr", { method: "POST", body: formData });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.detail || "AI OCR ব্যর্থ হয়েছে");
+
+        document.getElementById("rawText").value = data.text;
+        setStatus("step1Status", `✅ পেজ ${data.processed_from} থেকে ${data.processed_to} পর্যন্ত (মোট ${data.total_pages} পেজের মধ্যে) নির্ভুল লেখা তোলা হয়েছে!`, "info");
+      } catch (err) {
+        setStatus("step1Status", err.message, "err");
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    function splitRawTextForChunks(text, maxChars = 4200) {
+      if (text.length <= maxChars) return [text];
+      const paragraphs = text.split(/\n{2,}/);
+      const chunks = [];
+      let curr = "";
+      for (const p of paragraphs) {
+        const cleanP = p.trim();
+        if (!cleanP) continue;
+        if ((curr.length + cleanP.length + 2) <= maxChars) {
+          curr = curr ? (curr + "\n\n" + cleanP) : cleanP;
+        } else {
+          if (curr) chunks.push(curr);
+          if (cleanP.length > maxChars) {
+            for (let i = 0; i < cleanP.length; i += maxChars) {
+              chunks.push(cleanP.slice(i, i + maxChars));
+            }
+            curr = "";
+          } else {
+            curr = cleanP;
+          }
+        }
+      }
+      if (curr) chunks.push(curr);
+      return chunks;
     }
 
     async function prepareText() {
@@ -1139,34 +1393,78 @@ HTML_PAGE = r"""<!DOCTYPE html>
       if (apiKey) localStorage.setItem("gemini_api_key", apiKey);
 
       const btn = document.getElementById("prepareBtn");
+      const stopBtn = document.getElementById("stopPrepareBtn");
       btn.disabled = true;
-      setStatus("step1Status", "লেখা পরিষ্কার করা হচ্ছে, দাঁড়ি-কমা বসানো হচ্ছে এবং অধ্যায় সাজানো হচ্ছে...", "info");
+      stopPrepare = false;
+
+      if (!useAi || !apiKey) {
+        setStatus("step1Status", "লেখা পরিষ্কার করা হচ্ছে, দাঁড়ি-কমা বসানো হচ্ছে এবং অধ্যায় সাজানো হচ্ছে...", "info");
+        try {
+          const res = await fetch("/api/prepare_chunk", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ text, gemini_api_key: "", use_ai: false, chunk_index: 1 })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "প্রসেস করতে সমস্যা হয়েছে");
+          chapters = (data.chapters || []).map(ch => ({ ...ch, audio: null }));
+          renderChapters();
+          document.getElementById("step2Card").classList.remove("hidden");
+          document.getElementById("step3Card").classList.remove("hidden");
+          setStatus("step1Status", `✅ সফলভাবে ${chapters.length}টি অধ্যায়/টপিকে সাজানো হয়েছে (স্মার্ট বিল্ট-ইন প্রসেসর)।`, "info");
+          document.getElementById("step2Card").scrollIntoView({ behavior: "smooth" });
+        } catch (err) {
+          setStatus("step1Status", err.message, "err");
+        } finally {
+          btn.disabled = false;
+        }
+        return;
+      }
+
+      // Chunk-by-chunk AI Processing (Never times out or hits JSON truncation!)
+      const chunks = splitRawTextForChunks(text, 4200);
+      chapters = [];
+      let warnings = [];
+      stopBtn.classList.remove("hidden");
+      document.getElementById("step2Card").classList.remove("hidden");
+      document.getElementById("step3Card").classList.remove("hidden");
 
       try {
-        const res = await fetch("/api/prepare", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ text, gemini_api_key: apiKey, use_ai: useAi })
-        });
-        const data = await res.json();
-        if (!res.ok) throw new Error(data.detail || "প্রসেস করতে সমস্যা হয়েছে");
+        for (let i = 0; i < chunks.length; i++) {
+          if (stopPrepare) break;
+          setStatus("step1Status", `✨ Gemini AI দিয়ে লেখা ও দাঁড়ি-কমা সাজানো হচ্ছে... (অংশ ${i + 1} / ${chunks.length})`, "info");
 
-        chapters = (data.chapters || []).map(ch => ({ ...ch, audio: null }));
-        renderChapters();
-        document.getElementById("step2Card").classList.remove("hidden");
-        document.getElementById("step3Card").classList.remove("hidden");
+          const res = await fetch("/api/prepare_chunk", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              text: chunks[i],
+              gemini_api_key: apiKey,
+              use_ai: true,
+              chunk_index: i + 1
+            })
+          });
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.detail || "প্রসেস করতে সমস্যা হয়েছে");
 
-        if (data.warning) {
-          setStatus("step1Status", data.warning, "warn");
-        } else {
-          const modeLabel = data.mode === "gemini-ai" ? "Gemini AI" : "স্মার্ট বিল্ট-ইন প্রসেসর";
-          setStatus("step1Status", `✅ সফলভাবে ${chapters.length}টি অধ্যায়/টপিকে সাজানো হয়েছে (${modeLabel})।`, "info");
+          const newChs = (data.chapters || []).map(ch => ({ ...ch, audio: null }));
+          chapters.push(...newChs);
+          if (data.warning) warnings.push(data.warning);
+          renderChapters();
         }
-        document.getElementById("step2Card").scrollIntoView({ behavior: "smooth" });
+
+        if (warnings.length) {
+          setStatus("step1Status", `⚠️ ${chapters.length}টি অধ্যায় তৈরি হয়েছে। কিছু অংশে সতর্কতা:\n` + warnings[0], "warn");
+        } else if (stopPrepare) {
+          setStatus("step1Status", `⏹️ থামানো হয়েছে! এ পর্যন্ত ${chapters.length}টি অধ্যায় সাজানো হয়েছে।`, "warn");
+        } else {
+          setStatus("step1Status", `✅ Gemini AI সফলভাবে ${chapters.length}টি অধ্যায়/টপিকে সাজিয়েছে!`, "info");
+        }
       } catch (err) {
         setStatus("step1Status", err.message, "err");
       } finally {
         btn.disabled = false;
+        stopBtn.classList.add("hidden");
       }
     }
 
@@ -1463,7 +1761,6 @@ HTML_PAGE = r"""<!DOCTYPE html>
 """
 
 if __name__ == "__main__":
-    import os
     import uvicorn
     port = int(os.environ.get("PORT", 8000))
     print(f"\n✅ অ্যাপটি চালু হচ্ছে! ব্রাউজারে ওপেন করুন: http://localhost:{port}\n")

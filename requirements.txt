@@ -3,4 +3,5 @@ uvicorn
 python-multipart
 edge-tts
 pypdf
+pymupdf
 python-docx
